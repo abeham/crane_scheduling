@@ -90,7 +90,11 @@ This repository is a production-model user of Solventia: it tests the engine on 
    - **What it blocks.** The follow rule that would make the model equivalent to the `.lsp` (see [Following](#differences-from-the-hexaly-model)) doesn't fit for 5 cranes. So the 5-crane model is a conservative restriction because of the register limit, not because of the problem.
    - **Contributing factors.** Every argument, every constant node and every operation takes a register. Identical constants are not merged, and C++ code that unrolls per crane grows the tape linearly in C.
 2. **A scan has at most 32 state parts** (`kMaxParts`). With the follow rule the state would be about 8 C + 3 parts, so at most 3 cranes, even with a larger tape.
-3. **Smaller notes:**
+3. **The conservative decoder costs 4–26 %, and more search doesn't recover it.**
+   - **The evidence.** On the 25 small instances, CP-SAT ([How large is the gap really?](#how-large-is-the-gap-really)) found checked schedules 11.8 % shorter than crane_run's best on average. On best4 it found 5376 against 5917.
+   - **Not the search.** Ten times the budget improved b4like_n25_c2_s1 by only 0.5 % (3462 against 3479), where CP-SAT found 2871. The search has converged on what the decoder can express.
+   - **The cause.** The decoder makes only minimal pushes and leaves out the follow rule, which doesn't fit the tape (item 1). So better schedules need a richer decoder, which needs a larger tape or more state parts.
+4. **Smaller notes:**
    - The error names neither the lambda nor its register count, so finding the margin takes trial and error.
    - The scan's arity is fixed by the lambda's signature. A model with a runtime number of resources needs a template per count and a dispatch. A generic variadic lambda (`[](auto... a)`) works for this.
    - `Int` has no default constructor, so `std::array<Int, C>` needs care.
@@ -202,3 +206,51 @@ The gap is to the trivial bound, which ignores deadheads and interference, so it
 - **Seed noise is small:** makespans of the three seeds of an instance differ by 1.6 % on average and by 6.7 % at most.
 
 Per-instance results are in [results/work2M/summary.md](results/work2M/summary.md) and [results.csv](results/work2M/results.csv).
+
+### How large is the gap really?
+
+The trivial bound says little, so two tools narrow the true gap from both sides. Both need Python with `scipy` and `ortools` (9.8 was used).
+
+**Tighter lower bounds:** [bench/bounds.py](bench/bounds.py) writes [instances/bounds.csv](instances/bounds.csv) in a few seconds. Every bound is valid for the problem itself:
+
+- *chain*: the longest ready-plus-work chain, plus the empty run to its first pickup;
+- *crane set*: for each run of neighbouring cranes, the work of the activities that only those cranes can do, plus the least empty runs between them (an assignment problem), spread over the cranes and starting no earlier than the earliest ready time;
+- *rail*: at most ⌊w/s⌋+1 cranes fit in a stretch of width w.
+
+The crane-set bound is the best almost everywhere. For best4 it raises the bound from 3115 to 4366.
+
+**Better schedules:** [bench/cpsat.py](bench/cpsat.py) is an exact event model in OR-Tools CP-SAT, for small instances:
+
+- **Events:** every activity has three events (pick, end of service, end), and the model has every crane's position at each one.
+- **Constraints:** speed between every two events, plus the safety gap and the ranges at the events.
+- **Why that is enough:** straight lines between events then make a feasible trajectory.
+
+Times and positions are rounded to 1/100, with slack, so the model is a slight relaxation. [bench/trajcheck.py](bench/trajcheck.py) checks every schedule it finds, independently of the model. With `--hint plan --verify` it accepts crane_run's plans.
+
+**The CP-SAT run:** [bench/run_cpsat.py](bench/run_cpsat.py) ran CP-SAT on the 24 instances with n ≤ 50 and C ≤ 3, plus best4:
+
+- **Setup:** 300 s each with 4 workers. Each run starts from the best crane_run plan as a hint, with its makespan as the cap.
+- **How it was run:** two at a time in one 8-thread slot:
+
+  ```powershell
+  python bench/run_cpsat.py --results results/work2M --max-n 50 --max-cranes 3 --seconds 300 --workers 4 --jobs 2 --extra crane_scheduling_best4.dat --out results/cpsat
+  ```
+
+- **Results:** all 25 schedules pass the trajectory check. Each is better than crane_run's best, by 3.7 % to 25.6 % and 11.8 % on average.
+- **Limit:** CP-SAT's own bound never rose above the analytic one. Its schedules are still 42 % above the bound on average, so the bound, not the schedules, is now the weak side.
+
+[bench/gaps.py](bench/gaps.py) combines the three into [results/gaps.md](results/gaps.md). *Gap* is the mean crane_run makespan over the best lower bound. *Lost* is the mean crane_run makespan over the best known schedule. The true gap of a run lies between the two:
+
+| Family | Gap to trivial LB | Gap to best LB | Instances with CP-SAT | Lost to best known there | Gap to best LB there |
+|---|---|---|---|---|---|
+| b4like | 52.5 % | 35.6 % | 6 of 9 | 16.1 % | 37.1 % |
+| uniform | 84.8 % | 71.6 % | 6 of 12 | 13.6 % | 70.9 % |
+| dock_left | 114.2 % | 73.5 % | 6 of 12 | 18.2 % | 73.4 % |
+| dock_both | 169.6 % | 147.4 % | 3 of 12 | 20.4 % | 117.3 % |
+| cross_dock | 148.3 % | 134.3 % | – | – | – |
+| dynamic | 66.0 % | 64.0 % | – | – | – |
+| long | 84.8 % | 70.5 % | – | – | – |
+| blocking | 55.0 % | 35.6 % | 3 of 6 | 6.1 % | 34.7 % |
+| best4 | 91.1 % | 36.2 % | 1 of 1 | 10.6 % | 36.2 % |
+
+So on the small instances crane_run loses at least 6–20 % against the best known schedule, and at most 35–117 % against the bounds.

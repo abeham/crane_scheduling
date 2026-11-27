@@ -54,6 +54,7 @@ int main(int argc, char** argv) {
 
     if (!out.empty()) {
         std::ofstream f(out);
+        f.precision(12);
         f << "# makespan " << chk.makespan << " feasible " << (plan.feasible && chk.ok ? 1 : 0) << "\n";
         f << "# step activity crane start pick end";
         for (int c = 0; c < in.cranes; ++c) f << " pos" << c;
