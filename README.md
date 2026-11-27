@@ -256,7 +256,7 @@ Per-instance results are in [results/work2M/summary.md](results/work2M/summary.m
 
 [results/work2M_entry/](results/work2M_entry/) repeats the benchmark with the entry decoder.
 
-- **Instances:** the 57 instances with at most 3 cranes plus best4. 4 and 5 cranes keep the strict decoder, so their results in work2M stand.
+- **Instances:** the 57 instances with at most 3 cranes plus best4. 4 and 5 cranes keep the strict decoder, so their results in work2M stand: dock_both_n50_c4_s1 and long_n100_c5_s1 with seed 1 give the same makespans again (9532.0 and 7199.5).
 - **Budget:** the same as work2M, run the same way:
 
   ```powershell
