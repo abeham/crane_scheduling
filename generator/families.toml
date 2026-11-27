@@ -1,0 +1,116 @@
+# Benchmark families for crane scheduling. Each family has base `params` (see Params in
+# cranegen.py), a `grid` of overrides (one instance set per entry) and `seeds`.
+# Regenerate with:  python generator/cranegen.py families --out instances
+
+# Close to crane_scheduling_best4.dat: 400 long, 2 cranes, safety 10, docks spread over the
+# runway, retrievals blocked by neighbouring loads (precedence groups), all ready at 0.
+[family.b4like]
+seeds = [1, 2, 3]
+grid = [{ n = 25 }, { n = 50 }, { n = 100 }]
+[family.b4like.params]
+cranes = 2
+length = 400
+safety = 10
+gap = 15
+speed = 1.66
+service = 62
+layout = "docks"
+docks = "spread"
+n_docks = 8
+blocked = 0.6
+max_blockers = 2
+chain = 0.3
+
+# No warehouse structure: pickup and dropoff uniform on the runway, no precedences.
+[family.uniform]
+seeds = [1, 2, 3]
+grid = [{ cranes = 2, n = 50 }, { cranes = 3, n = 50 }, { cranes = 2, n = 100 }, { cranes = 3, n = 100 }]
+[family.uniform.params]
+length = 400
+layout = "uniform"
+blocked = 0.0
+
+# All docks at the left end (one I/O side): every store and retrieval passes the left
+# crane's area, so the left crane is the bottleneck. Bays close to the docks (locality).
+[family.dock_left]
+seeds = [1, 2, 3]
+grid = [{ cranes = 2, n = 50 }, { cranes = 3, n = 50 }, { cranes = 2, n = 100 }, { cranes = 3, n = 100 }]
+[family.dock_left.params]
+length = 600
+docks = "left"
+n_docks = 4
+store = 0.45
+retrieve = 0.45
+locality = 0.3
+blocked = 0.2
+
+# Docks at both ends (inbound one side, outbound the other side, mixed), a longer runway.
+[family.dock_both]
+seeds = [1, 2, 3]
+grid = [{ cranes = 3, n = 50 }, { cranes = 4, n = 50 }, { cranes = 3, n = 100 }, { cranes = 4, n = 100 }]
+[family.dock_both.params]
+length = 800
+speed = 2.0
+docks = "both"
+n_docks = 6
+store = 0.4
+retrieve = 0.4
+blocked = 0.2
+
+# Cross-dock: docks in the middle of the runway, storage on both sides; the cranes
+# compete for the centre.
+[family.cross_dock]
+seeds = [1, 2, 3]
+grid = [{ cranes = 2 }, { cranes = 3 }, { cranes = 4 }]
+[family.cross_dock.params]
+n = 80
+length = 600
+docks = "middle"
+dock_zone = 40
+n_docks = 4
+store = 0.45
+retrieve = 0.45
+blocked = 0.15
+
+# Dynamic: activities are released over time (Poisson) and have due-date windows; two
+# offered loads.
+[family.dynamic]
+seeds = [1, 2, 3]
+grid = [{ load = 0.6 }, { load = 1.0 }]
+[family.dynamic.params]
+n = 80
+cranes = 3
+length = 600
+docks = "spread"
+arrivals = "poisson"
+due = "window"
+slack = 3.0
+blocked = 0.2
+
+# Long runway, many cranes, larger instances.
+[family.long]
+seeds = [1, 2, 3]
+grid = [{ cranes = 4, n = 100 }, { cranes = 5, n = 100 }, { cranes = 4, n = 200 }, { cranes = 5, n = 200 }]
+[family.long.params]
+length = 1200
+speed = 2.0
+gap = 15
+docks = "spread"
+n_docks = 12
+locality = 0.15
+blocked = 0.2
+
+# Heavy blocking: most retrievals need several relocations first, often chained.
+[family.blocking]
+seeds = [1, 2, 3]
+grid = [{ n = 50 }, { n = 100 }]
+[family.blocking.params]
+cranes = 2
+length = 400
+docks = "spread"
+n_docks = 6
+retrieve = 0.6
+store = 0.1
+blocked = 0.9
+max_blockers = 4
+chain = 0.6

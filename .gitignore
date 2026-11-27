@@ -1,0 +1,5 @@
+build/
+/crane_scheduling_best4.dat
+/crane_scheduling_best4.lsp
+results/**/plans/
+__pycache__/
