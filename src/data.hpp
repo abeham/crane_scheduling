@@ -29,6 +29,7 @@ struct CraneStep {
     double pick = 0;      // the assigned crane is at the pickup (service starts)
     double end = 0;       // the load is at the dropoff
     std::vector<double> pos;   // every crane's position after the step (left to right)
+    std::vector<double> move;  // when each crane that changes position starts moving (empty: start)
 };
 
 struct CranePlan {
@@ -39,4 +40,10 @@ struct CranePlan {
 
 bool loadCraneData(const std::string& file, CraneData& in, std::string& error);  // data.cpp
 // work > 0: a fixed work budget per thread (reproducible, independent of machine load); seconds is then a cap
-CranePlan solveCranes(const CraneData& in, double seconds, int threads, long long seed, long long work = 0); // model.cpp
+// The decoder's rule for a standing neighbour still in its last move (README "The model"):
+// Strict waits until that move has ended, Entry only until the mover would come within safety
+// of the stretch it swept. Auto: Entry where it fits Solventia's tape (maxEntryCranes()).
+enum class Decoder { Auto, Strict, Entry };
+CranePlan solveCranes(const CraneData& in, double seconds, int threads, long long seed, long long work = 0,
+                      Decoder decoder = Decoder::Auto); // model.cpp
+int maxEntryCranes();                                   // model.cpp

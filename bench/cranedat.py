@@ -78,21 +78,29 @@ def domain(inst: Inst, a: int, lo: int, hi: int) -> tuple[int, int]:
     return min(ok), max(ok)
 
 
-def read_plan(path: Path | str) -> list[tuple[int, int, float, float, float, list[float]]]:
-    """(activity, crane, start, pick, end, positions after the step) per step of a crane_run plan."""
-    out = []
+def read_plan(path: Path | str) -> list[tuple[int, int, float, float, float, list[float], list[float]]]:
+    """(activity, crane, start, pick, end, positions after the step, move starts) per step of a
+    crane_run plan. Plans without move columns (before the entry decoder) start every move at
+    the step's start."""
+    out, moves = [], False
     for line in Path(path).read_text().splitlines():
-        if line.startswith("#") or not line.strip():
+        if line.startswith("#"):
+            moves = moves or " move0" in line
+            continue
+        if not line.strip():
             continue
         t = line.split()
-        out.append((int(t[1]), int(t[2]), float(t[3]), float(t[4]), float(t[5]), [float(x) for x in t[6:]]))
+        rest = [float(x) for x in t[6:]]
+        C = len(rest) // 2 if moves else len(rest)
+        mv = rest[C:] if moves else [float(t[3])] * C
+        out.append((int(t[1]), int(t[2]), float(t[3]), float(t[4]), float(t[5]), rest[:C], mv))
     return out
 
 
 def trajectories(inst: Inst, plan) -> list[list[tuple[float, float]]]:
     """Each crane's piecewise-linear trajectory [(t, x), ...] in a plan, built as src/check.cpp
     builds it: the assigned crane goes to the pickup, serves, goes to the dropoff; a crane
-    whose position changes in a step moves there at speed from the step's start."""
+    whose position changes in a step moves there at speed from its move start."""
     tr = [[(0.0, x)] for x in inst.init]
     pos = list(inst.init)
 
@@ -105,7 +113,7 @@ def trajectories(inst: Inst, plan) -> list[list[tuple[float, float]]]:
             tr[c].append((arrive, x))
         return arrive
 
-    for a, k, start, pick, end, after in plan:
+    for a, k, start, pick, end, after, starts in plan:
         arrive = move(k, start, inst.pickup[a])
         pick = max(pick, arrive)
         if pick > tr[k][-1][0]:
@@ -116,7 +124,7 @@ def trajectories(inst: Inst, plan) -> list[list[tuple[float, float]]]:
         pos[k] = inst.dropoff[a]
         for c in range(inst.cranes):
             if c != k and after[c] != pos[c]:
-                move(c, start, after[c])
+                move(c, starts[c], after[c])
                 pos[c] = after[c]
     return tr
 

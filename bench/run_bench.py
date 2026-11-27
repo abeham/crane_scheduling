@@ -35,6 +35,8 @@ def run_one(exe: Path, inst: dict, seed: int, a, out: Path) -> dict:
     cmd = [str(exe), str(inst["path"]), str(a.seconds), "--threads", str(a.threads), "--seed", str(seed), "--out", str(plan)]
     if a.work:
         cmd += ["--work", str(a.work)]
+    if a.decoder:
+        cmd += ["--decoder", a.decoder]
     t0 = time.time()
     p = subprocess.run(cmd, capture_output=True, text=True)
     row = {"name": inst["name"], "family": inst["family"], "n": inst["n"], "cranes": inst["cranes"], "seed": seed,
@@ -53,7 +55,8 @@ def summarise(rows: list[dict], a) -> str:
     fams: dict[str, list[dict]] = {}
     for r in rows:
         fams.setdefault(r["family"], []).append(r)
-    out = [f"# Solventia crane model: " + (f"work {a.work} per thread (cap {a.seconds} s)" if a.work else f"{a.seconds} s") + f", {a.threads} threads, seeds {a.seeds}", "",
+    out = [f"# Solventia crane model: " + (f"work {a.work} per thread (cap {a.seconds} s)" if a.work else f"{a.seconds} s") + f", {a.threads} threads, seeds {a.seeds}"
+           + (f", decoder {a.decoder}" if a.decoder else ""), "",
            "Gap = makespan / lower bound - 1. The lower bound is the trivial one from the manifest "
            "(work spread over the cranes, longest ready + precedence chain; no deadheads, no interference).", "",
            "| Family | Runs | Feasible + checked | Mean makespan | Mean gap to LB | Min gap | Max gap |",
@@ -83,6 +86,8 @@ def main() -> int:
     ap.add_argument("--jobs", type=int, default=4, help="runs at the same time")
     ap.add_argument("--seeds", type=int, nargs="+", default=[1])
     ap.add_argument("--family", nargs="*", default=None)
+    ap.add_argument("--max-cranes", type=int, default=None, help="only instances with at most this many cranes")
+    ap.add_argument("--decoder", choices=["auto", "strict", "entry"], default=None, help="crane_run's --decoder (default: its own)")
     ap.add_argument("--extra", type=Path, nargs="*", default=[], help="further .dat files (family 'extra', no bound)")
     ap.add_argument("--out", type=Path, default=None)
     a = ap.parse_args()
@@ -91,6 +96,8 @@ def main() -> int:
     with open(a.manifest, newline="", encoding="utf-8") as f:
         for r in csv.DictReader(f):
             if a.family and r["family"] not in a.family:
+                continue
+            if a.max_cranes and int(r["cranes"]) > a.max_cranes:
                 continue
             r["path"] = a.manifest.parent / r["file"]
             insts.append(r)

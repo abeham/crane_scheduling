@@ -138,7 +138,7 @@ class Model:
         inst, m = self.inst, self.m
         tr = trajectories(inst, plan)
         on = {a: k for a, k, *_ in plan}
-        pk = {a: p for _, (a, _, _, p, _, _) in enumerate(plan)}
+        pk = {st[0]: st[3] for st in plan}
         times = [0.0]
         for a in range(inst.n):
             p = pk[a]

@@ -1,6 +1,6 @@
 """Combine a benchmark run, the lower bounds and the CP-SAT results into one gap table.
 
-    python bench/gaps.py [--results results/work2M] [--bounds instances/bounds.csv]
+    python bench/gaps.py [--results results/work2M [more ...]] [--bounds instances/bounds.csv]
                          [--cpsat results/cpsat/cpsat.csv] [--relax results/relax/relax.csv]
                          [--out results/gaps.md]
 
@@ -12,6 +12,8 @@ Per instance:
   gap         mean crane_run / LB - 1: an upper bound on the true gap of a run;
   lost        mean crane_run / best known - 1: a lower bound on it.
 The true gap of a run is between "lost" and "gap".
+With several --results, an instance's runs come from the last one that has it (e.g. a run of
+the entry decoder over the strict baseline).
 """
 from __future__ import annotations
 
@@ -25,7 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--results", type=Path, default=ROOT / "results/work2M")
+    ap.add_argument("--results", type=Path, nargs="+", default=[ROOT / "results/work2M"])
     ap.add_argument("--bounds", type=Path, default=ROOT / "instances/bounds.csv")
     ap.add_argument("--cpsat", type=Path, default=ROOT / "results/cpsat/cpsat.csv")
     ap.add_argument("--relax", type=Path, default=ROOT / "results/relax/relax.csv")
@@ -33,10 +35,13 @@ def main() -> int:
     a = ap.parse_args()
     runs: dict[str, list[float]] = {}
     fam: dict[str, str] = {}
-    with open(a.results / "results.csv", newline="", encoding="utf-8") as f:
-        for r in csv.DictReader(f):
-            if r["check"] == "ok":
-                runs.setdefault(r["name"], []).append(float(r["makespan"]))
+    for d in a.results:
+        mine: dict[str, list[float]] = {}
+        with open(d / "results.csv", newline="", encoding="utf-8") as f:
+            for r in csv.DictReader(f):
+                if r["check"] == "ok":
+                    mine.setdefault(r["name"], []).append(float(r["makespan"]))
+        runs.update(mine)
     bnd = {r["name"]: r for r in csv.DictReader(open(a.bounds, newline="", encoding="utf-8"))}
     for n, r in bnd.items():
         fam[n] = "best4" if r["family"] == "extra" else r["family"]
@@ -67,7 +72,7 @@ def main() -> int:
     def pct(x: float) -> str:
         return f"{100 * x:.1f} %"
 
-    out = ["# Gaps of the crane_run benchmark run " + a.results.name, "",
+    out = ["# Gaps of the crane_run benchmark run " + " over ".join(d.name for d in reversed(a.results)), "",
            "The true gap of a run lies between *lost* (to the best known schedule) and *gap* (to the best lower bound).", "",
            "| Family | Instances | Gap to trivial LB | Gap to best LB | With CP-SAT | Lost to best known | Gap to best LB there |",
            "|---|---|---|---|---|---|---|"]

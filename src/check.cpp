@@ -5,7 +5,7 @@
 //   - every activity once, on an allowed crane; positions consistent from step to step
 //   - the assigned crane goes from where it is to the pickup (at speed), serves there, then
 //     takes the load to the dropoff (at speed); a crane that changes position in a step
-//     without an activity moves there at speed from the step's start
+//     without an activity moves there at speed from its move start (the step's start or later)
 //   - a crane's moves don't overlap in time
 //   - pick >= ReadyTime, pick >= end of every predecessor, end <= DueDate
 //   - at every instant every crane is inside its range and neighbours are >= safety apart.
@@ -89,7 +89,11 @@ CheckResult checkPlan(const CraneData& in, const CranePlan& plan) {
         for (int c = 0; c < C; ++c) {
             if (c == k) continue;
             const double x = st.pos[static_cast<size_t>(c)];
-            if (x != pos[static_cast<size_t>(c)]) { moveTo(c, st.start, x); pos[static_cast<size_t>(c)] = x; }
+            if (x == pos[static_cast<size_t>(c)]) continue;
+            const double tm = st.move.empty() ? st.start : st.move[static_cast<size_t>(c)];
+            if (tm < st.start - eps) fail("step " + std::to_string(i) + ": crane " + std::to_string(c) + " starts its move before the step");
+            moveTo(c, tm, x);
+            pos[static_cast<size_t>(c)] = x;
         }
         if (pick < in.ready[static_cast<size_t>(a)] - eps) fail("activity " + std::to_string(a) + " picked at " + std::to_string(pick) + " before its ready time " + std::to_string(in.ready[static_cast<size_t>(a)]));
         if (end > in.due[static_cast<size_t>(a)] + eps) fail("activity " + std::to_string(a) + " ends at " + std::to_string(end) + " after its due date " + std::to_string(in.due[static_cast<size_t>(a)]));
