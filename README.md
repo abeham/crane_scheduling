@@ -88,6 +88,11 @@ This repository is a production-model user of Solventia: it tests the engine on 
      - range feasibility moved into the crane domain;
      - shared terms are computed once.
    - **What it blocks.** The follow rule that would make the model equivalent to the `.lsp` (see [Following](#differences-from-the-hexaly-model)) doesn't fit for 5 cranes. So the 5-crane model is a conservative restriction because of the register limit, not because of the problem.
+   - **Measured cost.** The decoder's lambda takes 19 + 43·C registers: 105, 148, 191 and 234 for 2 to 5 cranes. Each crane costs 5 arguments (its state parts), 1 constant and about 37 operations. This was measured on a copy of the engine that prints the register count of each compiled lambda.
+   - **What is left for the follow rule.** With 3 more state parts per crane, the spare registers per crane, minus those 3 arguments, leave this many operations for the rule:
+     - 2 cranes: about 72;
+     - 3 cranes: about 33;
+     - 4 cranes: about 13, which is too few.
    - **Contributing factors.** Every argument, every constant node and every operation takes a register. Identical constants are not merged, and C++ code that unrolls per crane grows the tape linearly in C.
 2. **A scan has at most 32 state parts** (`kMaxParts`). With the follow rule the state would be about 8 C + 3 parts, so at most 3 cranes, even with a larger tape.
 3. **The conservative decoder loses 27–102 % against the proven optimum, and more search doesn't recover it.**
