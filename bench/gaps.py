@@ -1,11 +1,13 @@
 """Combine a benchmark run, the lower bounds and the CP-SAT results into one gap table.
 
     python bench/gaps.py [--results results/work2M] [--bounds instances/bounds.csv]
-                         [--cpsat results/cpsat/cpsat.csv] [--out results/gaps.md]
+                         [--cpsat results/cpsat/cpsat.csv] [--relax results/relax/relax.csv]
+                         [--out results/gaps.md]
 
 Per instance:
   crane_run   the mean and the best makespan over the seeds of the run;
-  LB          the best lower bound: bench/bounds.py's, or CP-SAT's proven bound if higher;
+  LB          the best lower bound: the highest of bench/bounds.py's, CP-SAT's proven bound
+              and the bound of the relaxation without interference (bench/relax.py);
   best known  the best schedule: crane_run's best, or CP-SAT's if it passed bench/trajcheck.py;
   gap         mean crane_run / LB - 1: an upper bound on the true gap of a run;
   lost        mean crane_run / best known - 1: a lower bound on it.
@@ -26,6 +28,7 @@ def main() -> int:
     ap.add_argument("--results", type=Path, default=ROOT / "results/work2M")
     ap.add_argument("--bounds", type=Path, default=ROOT / "instances/bounds.csv")
     ap.add_argument("--cpsat", type=Path, default=ROOT / "results/cpsat/cpsat.csv")
+    ap.add_argument("--relax", type=Path, default=ROOT / "results/relax/relax.csv")
     ap.add_argument("--out", type=Path, default=ROOT / "results/gaps.md")
     a = ap.parse_args()
     runs: dict[str, list[float]] = {}
@@ -39,10 +42,13 @@ def main() -> int:
         fam[n] = "best4" if r["family"] == "extra" else r["family"]
     cps = {r["name"]: r for r in csv.DictReader(open(a.cpsat, newline="", encoding="utf-8"))} if a.cpsat.exists() else {}
 
+    rel = {r["name"]: float(r["bound"]) for r in csv.DictReader(open(a.relax, newline="", encoding="utf-8"))
+           if r["bound"] not in ("", "nan")} if a.relax.exists() else {}
+
     rows = []
     for name, ms in runs.items():
         b = bnd[name]
-        lb = float(b["best"])
+        lb = max(float(b["best"]), rel.get(name, 0.0))
         best = min(ms)
         c = cps.get(name)
         cval = cbound = None

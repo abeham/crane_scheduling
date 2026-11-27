@@ -90,10 +90,11 @@ This repository is a production-model user of Solventia: it tests the engine on 
    - **What it blocks.** The follow rule that would make the model equivalent to the `.lsp` (see [Following](#differences-from-the-hexaly-model)) doesn't fit for 5 cranes. So the 5-crane model is a conservative restriction because of the register limit, not because of the problem.
    - **Contributing factors.** Every argument, every constant node and every operation takes a register. Identical constants are not merged, and C++ code that unrolls per crane grows the tape linearly in C.
 2. **A scan has at most 32 state parts** (`kMaxParts`). With the follow rule the state would be about 8 C + 3 parts, so at most 3 cranes, even with a larger tape.
-3. **The conservative decoder costs 4–26 %, and more search doesn't recover it.**
-   - **The evidence.** On the 25 small instances, CP-SAT ([How large is the gap really?](#how-large-is-the-gap-really)) found checked schedules 11.8 % shorter than crane_run's best on average. On best4 it found 5376 against 5917.
-   - **Not the search.** Ten times the budget improved b4like_n25_c2_s1 by only 0.5 % (3462 against 3479), where CP-SAT found 2871. The search has converged on what the decoder can express.
-   - **The cause.** The decoder makes only minimal pushes and leaves out the follow rule, which doesn't fit the tape (item 1). So better schedules need a richer decoder, which needs a larger tape or more state parts.
+3. **The conservative decoder loses 27–102 % against the proven optimum, and more search doesn't recover it.**
+   - **The evidence.** CP-SAT proved the optimum of 18 sub-instances with 4–12 activities ([How far from optimal?](#how-far-from-optimal)). crane_run with the benchmark budget (2 000 000 moves, 4 threads, seeds 1–3) stays 27–102 % above it, 55 % on average, and the loss doesn't shrink with size. On the full instances with n ≤ 50, CP-SAT's schedules were 3.7–25.6 % shorter than crane_run's best.
+   - **Not the search.** On instances this small the search sees everything the decoder can express. On the full b4like_n25_c2_s1, ten times the budget improved the makespan by only 0.5 %.
+   - **The cause.** It is the decoder's interference rule. When a step's stretch of rail comes within the safety distance of the stretch a standing neighbour swept in its last move, the step waits until that move has ended. Where cranes share the rail, this runs almost every move one after another. On the 4-activity uniform_n50_c3_s3_k4, crane_run's four steps run strictly in sequence (makespan 807), while the optimum runs them side by side (399).
+   - **What it would take.** Letting a crane follow a moving neighbour needs that neighbour's trajectory in the state: at least its start time and via point, about three more parts per crane. That needs a larger tape and more state parts (items 1 and 2).
 4. **Smaller notes:**
    - The error names neither the lambda nor its register count, so finding the margin takes trial and error.
    - The scan's arity is fixed by the lambda's signature. A model with a runtime number of resources needs a template per count and a dispatch. A generic variadic lambda (`[](auto... a)`) works for this.
@@ -207,7 +208,7 @@ The gap is to the trivial bound, which ignores deadheads and interference, so it
 
 Per-instance results are in [results/work2M/summary.md](results/work2M/summary.md) and [results.csv](results/work2M/results.csv).
 
-### How large is the gap really?
+### How far from optimal?
 
 The trivial bound says little, so two tools narrow the true gap from both sides. Both need Python with `scipy` and `ortools` (9.8 was used).
 
@@ -239,18 +240,46 @@ Times and positions are rounded to 1/100, with slack, so the model is a slight r
 - **Results:** all 25 schedules pass the trajectory check. Each is better than crane_run's best, by 3.7 % to 25.6 % and 11.8 % on average.
 - **Limit:** CP-SAT's own bound never rose above the analytic one. Its schedules are still 42 % above the bound on average, so the bound, not the schedules, is now the weak side.
 
-[bench/gaps.py](bench/gaps.py) combines the three into [results/gaps.md](results/gaps.md). *Gap* is the mean crane_run makespan over the best lower bound. *Lost* is the mean crane_run makespan over the best known schedule. The true gap of a run lies between the two:
+**A bound without interference:** [bench/relax.py](bench/relax.py) drops the safety distance, so cranes may pass each other. What is left is an assignment and sequencing problem with empty runs between activities, a circuit per crane in CP-SAT. Its bound is valid for the real problem.
+
+- **Setup:** 20 s per instance with 8 workers, results in [results/relax/relax.csv](results/relax/relax.csv).
+- **Result:** it raises the bound on 19 of the 79 instances, by up to 9.6 %, mostly in dock_left and dock_both.
+- **Limit:** on the b4like instances its own solutions are within 0.6–1.5 % of the analytic bound, so not even its optimum could raise the bound further. What the bounds miss is interference itself.
+
+**Proving the optimum:** [bench/scale.py](bench/scale.py) measures how long CP-SAT needs for a proof as the instance grows.
+
+- **Sub-instances:** it cuts an instance down to its first k activities in topological order, so each kept activity keeps its predecessors.
+- **Each run:** CP-SAT with 2 workers and a 30-minute cap, hinted with a short crane_run plan. Larger sizes are skipped once a size hits the cap.
+- **Instances:** the three b4like_n25_c2 seeds and uniform_n50_c3_s3, four at a time in one 8-thread slot.
+- **Check:** every schedule passed the trajectory check.
+- **Output:** results are in [results/scale/scale.csv](results/scale/scale.csv), and crane_run's runs on the solved sub-instances in [crane_run_2M.csv](results/scale/crane_run_2M.csv).
+
+| Activities | Proven optimal | Time to prove | crane_run above the optimum (best of 3 seeds) |
+|---|---|---|---|
+| 4 | 4 of 4 | 1.4–3.8 s | 29–102 %, mean 51 % |
+| 6 | 4 of 4 | 3.2–5.9 s | 41–68 %, mean 50 % |
+| 8 | 4 of 4 | 16–42 s | 41–77 %, mean 57 % |
+| 10 | 4 of 4 | 96–328 s | 41–80 %, mean 58 % |
+| 12 | 2 of 4 | 1003 s, 1265 s; two not in 30 min | 27 % and 85 % |
+| 15 | 0 of 2 | not in 30 min | – |
+
+- **Growth:** the proof time grows about 6–7× for every two more activities, roughly 2.5× per activity.
+- **Extrapolation:** from about 30 minutes at 12 activities, the n = 25 instances would need on the order of years with this model. Even at 2× per activity it would be about half a year.
+- **Practical limit:** about 12 activities in half an hour.
+- **What would change that:** a much stronger model rather than more time, for example one with a bound that sees interference.
+
+[bench/gaps.py](bench/gaps.py) combines the bounds, the relaxation and CP-SAT into [results/gaps.md](results/gaps.md). *Gap* is the mean crane_run makespan over the best lower bound. *Lost* is the mean crane_run makespan over the best known schedule. The true gap of a run lies between the two:
 
 | Family | Gap to trivial LB | Gap to best LB | Instances with CP-SAT | Lost to best known there | Gap to best LB there |
 |---|---|---|---|---|---|
 | b4like | 52.5 % | 35.6 % | 6 of 9 | 16.1 % | 37.1 % |
 | uniform | 84.8 % | 71.6 % | 6 of 12 | 13.6 % | 70.9 % |
-| dock_left | 114.2 % | 73.5 % | 6 of 12 | 18.2 % | 73.4 % |
-| dock_both | 169.6 % | 147.4 % | 3 of 12 | 20.4 % | 117.3 % |
+| dock_left | 114.2 % | 70.6 % | 6 of 12 | 18.2 % | 68.8 % |
+| dock_both | 169.6 % | 141.8 % | 3 of 12 | 20.4 % | 116.0 % |
 | cross_dock | 148.3 % | 134.3 % | – | – | – |
 | dynamic | 66.0 % | 64.0 % | – | – | – |
 | long | 84.8 % | 70.5 % | – | – | – |
 | blocking | 55.0 % | 35.6 % | 3 of 6 | 6.1 % | 34.7 % |
 | best4 | 91.1 % | 36.2 % | 1 of 1 | 10.6 % | 36.2 % |
 
-So on the small instances crane_run loses at least 6–20 % against the best known schedule, and at most 35–117 % against the bounds.
+So on the small instances crane_run loses at least 6–20 % against the best known schedule, and at most 35–116 % against the bounds. The sub-instances suggest that the true loss is nearer the upper end: where the optimum is proven, crane_run is 27–102 % above it.
