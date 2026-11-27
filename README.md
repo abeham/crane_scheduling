@@ -13,7 +13,7 @@ The problem follows the Hexaly model `crane_scheduling_best4.lsp` (not in the re
 | [generator/cranegen.py](generator/cranegen.py), [generator/families.toml](generator/families.toml) | the instance generator and the benchmark families |
 | [instances/](instances/) | the generated benchmark (78 instances, 8 families) and its `manifest.csv` |
 | [bench/run_bench.py](bench/run_bench.py) | runs the model on the benchmark and writes `results/<tag>/` |
-| [bench/](bench/) (other scripts) | lower bounds, the CP-SAT models, the gap table and the comparison with proven optima ([How far from optimal?](#how-far-from-optimal)) |
+| [bench/](bench/) (other scripts) | lower bounds, the CP-SAT models, the gap table, the comparison with proven optima ([How far from optimal?](#how-far-from-optimal)) and the decoder analysis ([Where the entry decoder loses](#where-the-entry-decoder-loses)) |
 | [results/](results/) | results of the runs reported below |
 
 ## Build and run
@@ -125,18 +125,19 @@ This repository is a production-model user of Solventia: it tests the engine on 
 3. **The decoder's interference rule costs most of the gap, and more search doesn't recover it.**
    - **The evidence.** CP-SAT proved the optimum of 18 sub-instances with 4–12 activities ([How far from optimal?](#how-far-from-optimal)). With the benchmark budget (2 000 000 moves, 4 threads, best of seeds 1–3):
 
-     | Decoder | 2 cranes (13) | 3 cranes (5) |
+     | Decoder | 2 cranes (13) | 3 cranes (13) |
      |---|---|---|
-     | strict | 27.5–60.6 % above the optimum, mean 43.5 % | 68.4–102.4 %, mean 82.6 % |
-     | entry | 0.0–24.2 %, mean 15.0 % | 34.6–69.4 %, mean 46.7 % |
+     | strict | 27.5–60.6 % above the optimum, mean 43.5 % | 56.9–102.4 %, mean 84.9 % |
+     | entry | 0.0–24.2 %, mean 15.0 % | 26.7–71.3 %, mean 51.1 % |
 
-     The 3-crane figures rest on five prefixes of a single instance (uniform_n50_c3_s3 with 4–12 activities), so they are a weak sample.
+     The 2-crane instances are prefixes of the three b4like_n25_c2 instances. The 3-crane ones are prefixes of uniform_n50_c3_s3 (4–12 activities), uniform_n50_c3_s1 and dock_left_n50_c3_s2 (4–10 activities each; [results/scale3/](results/scale3/)).
 
    - **Not the search.** On instances this small the search sees everything the decoder can express. On the full b4like_n25_c2_s1, ten times the budget improved the strict decoder's makespan by only 0.5 %.
    - **The cause.** The strict rule waits until a neighbour's whole last move has ended whenever the step's stretch of rail comes within the safety distance of the neighbour's stretch. Where cranes share the rail, this runs almost every move one after another. On the 4-activity uniform_n50_c3_s3_k4, the strict decoder's four steps run strictly in sequence (makespan 807), while the optimum runs them side by side (399).
    - **What the entry decoder recovers.** It waits only until a crane would come within the safety distance, and it starts each pushed crane as soon as it is free. That needs no new state, only registers, so it fits only up to 3 cranes (item 1). It recovers about two thirds of the loss with 2 cranes and almost half with 3.
+   - **Where the rest goes** ([Where the entry decoder loses](#where-the-entry-decoder-loses)). With the full history of every crane, the same moves and the same search, the decoder would be 3.8 % above the optimum with 2 cranes and 12.3 % with 3. So most of what is left is the compression of the history into the scan's state.
    - **What is still missing.**
-     - The entry decoder still treats a neighbour's whole swept stretch as occupied until the neighbour is free.
+     - The entry decoder still treats a neighbour's whole swept stretch as occupied until the neighbour is free. That is the largest part of the remaining loss.
      - It starts every move as early as possible. On uniform_n50_c3_s3_k4 it reaches 675 against 399, because the optimum sends a crane to its pickup late, which this decoder can't express.
      - Following a neighbour's actual position needs its start time and via point in the state, about three more parts per crane. That needs more state parts and a larger tape (items 1 and 2).
 4. **Smaller notes:**
@@ -281,6 +282,45 @@ Per-instance results are in [results/work2M/summary.md](results/work2M/summary.m
 By crane count the change is −14.7 % with 2 cranes and −19.3 % with 3.
 
 Against the 300 s CP-SAT schedules, which started from strict plans, the entry decoder's best is shorter on 16 of the 25 instances, all of them with n = 50.
+
+### Where the entry decoder loses
+
+This splits the entry decoder's loss to the proven optima ([finding 3](#findings-for-solventia-development)) into its causes, on the 26 sub-instances with a proven optimum.
+
+- **Python decoders:** [bench/decode.py](bench/decode.py) has the decoder in Python with both rules. [bench/replay.py](bench/replay.py) checks that they reproduce crane_run's plans step by step; all 52 best plans agree.
+- **The exact decoder:** a third rule, *exact*. It makes the same moves as entry, and each pushed crane starts as soon as it is free. But it keeps every crane's whole trajectory, and starts each step at the earliest time from which the new moves are safe against all of them, in continuous time. So it keeps the start order and the move pattern, and drops only the compression of the history into a few state parts.
+  - Its start is searched on a 1 s grid and refined, so its makespans are an upper bound on what the rule can do.
+  - 15 600 random decodes of the entry and exact rules all pass bench/trajcheck.py.
+- **The anchor R:** `bench/cpsat.py --route` ([bench/run_route.py](bench/run_route.py)) fixes the entry plan's routing, each activity's crane and each crane's order. It leaves times and positions free and solves for the best timing. All 26 runs were solved to optimality, and their schedules pass the trajectory check.
+- **Search:** [bench/split.py](bench/split.py) also searches both Python decoders from the entry plan, with the same budget (20 000 evaluations, simulated annealing). The Python search never improved on crane_run's entry plans, so crane_run's search has converged for entry.
+
+| Cranes | Entry above the optimum | Compression (entry → exact, same routing) | Rules exact keeps (exact → R) | Routing (R → optimum) | Exact with search, above the optimum |
+|---|---|---|---|---|---|
+| 2 (13) | 15.0 % | 2.1 % | 3.6 % | 8.9 % | 3.8 % (0–12.5 %, 3 at the optimum) |
+| 3 (13) | 51.1 % | 20.0 % | 4.7 % | 21.9 % | 12.3 % (0–32.5 %, 2 at the optimum) |
+
+How to read the table:
+
+- **The routing share is mostly caused by the decoder.** The search picks routings that suit the decoder. Given the full history, the same search finds routings that bring the loss down to 3.8 % and 12.3 %.
+- **So the compression of the history costs most of the loss.** That is about three quarters of it with 2 cranes and three quarters with 3.
+- **The rest comes from the rules exact keeps:** the start order, starting every move as early as possible, and minimal pushes. They cost 4–12 %.
+
+**The critical chain:** [bench/waits.py](bench/waits.py) follows each plan's critical chain back from the move that ends last, through whatever bounds each start. Its pieces add up to the makespan exactly.
+
+| Plans | Share of the makespan on pieces reached through the neighbour's zone | through the same crane | through a pushed crane starting late |
+|---|---|---|---|
+| entry, 2 cranes | 26.8 % | 47.0 % | 9.2 % |
+| entry, 3 cranes | 63.8 % | 23.9 % | 2.9 % |
+
+With 3 cranes, almost two thirds of the makespan is spent on other cranes' moves that the next move waited for because of the zone rule.
+
+**An example**, uniform_n50_c3_s1_k6, with entry's best routing:
+
+- **Entry, 694.** Activity 2 on crane 2 (pickup 118) pushes crane 1 down to 108. That is within the safety distance of the stretch crane 0 swept, 15–162. So the step waits until crane 0 is free at 207.8.
+- **What crane 0 actually did.** It served at 162 until 119 s and then moved down at full speed, so it was long gone from that part of the rail.
+- **Exact, 405.** It sees this and starts the step at 145.7, when crane 2 is free. That is the optimum.
+
+**What would close it:** knowing where a neighbour is on its last move. For that the state needs its pick time and pickup position, two more parts per crane, as the [follow rule](#differences-from-the-hexaly-model) needs. The entry decoder already uses 250 of the 256 registers with 3 cranes, so this fits only with 2 cranes on `lib-0.1.0`.
 
 ### How far from optimal?
 

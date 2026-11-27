@@ -33,7 +33,9 @@ are crane_run's; CP-SAT's value only shows how far its own search got.
 --hint takes a crane_run plan as a solution hint: its assignment, picks, and every crane's
 position at every event, read from the plan's trajectories (cranedat.trajectories).
 --verify fixes the assignment and the picks to the plan, and the model must then be
-feasible: a check of the model. --ub caps the makespan (e.g. the best known plan).
+feasible: a check of the model. --ub caps the makespan (e.g. the best known plan). --route
+fixes the --hint plan's routing, the crane of every activity and every crane's order, and
+leaves times and positions free: the best timing of that routing.
 """
 from __future__ import annotations
 
@@ -134,6 +136,19 @@ class Model:
         m.Minimize(self.ms)
         self.E = E
 
+    def fix_routing(self, plan) -> None:
+        """Fix the plan's routing, each activity's crane and each crane's order of activities, and
+        leave the times and positions free."""
+        inst, m = self.inst, self.m
+        on = {st[0]: st[1] for st in plan}
+        for a in range(inst.n):
+            for k in range(inst.lo[a], inst.hi[a] + 1):
+                m.Add(self.x[a, k] == (1 if on[a] == k else 0))
+        for k in range(inst.cranes):
+            mine = sorted((st[3], st[0]) for st in plan if st[1] == k)
+            for (_, a), (_, b) in zip(mine, mine[1:]):
+                m.Add(self.pick[b] >= self.pick[a] + fl(inst.work(a)))
+
     def use_plan(self, plan, fix: bool) -> None:
         inst, m = self.inst, self.m
         tr = trajectories(inst, plan)
@@ -184,6 +199,7 @@ def main() -> int:
     ap.add_argument("--hint", type=Path)
     ap.add_argument("--ub", type=float)
     ap.add_argument("--verify", action="store_true")
+    ap.add_argument("--route", action="store_true", help="fix the --hint plan's routing (crane and order per crane), free the times")
     ap.add_argument("--csv", type=Path)
     ap.add_argument("--traj", type=Path, help="write the solution's trajectories (and check them, bench/trajcheck.py)")
     a = ap.parse_args()
@@ -192,7 +208,10 @@ def main() -> int:
     t0 = time.time()
     mod = Model(inst, a.ub, lb)
     if a.hint:
-        mod.use_plan(read_plan(a.hint), a.verify)
+        plan = read_plan(a.hint)
+        if a.route:
+            mod.fix_routing(plan)
+        mod.use_plan(plan, a.verify)
     sol = cp_model.CpSolver()
     sol.parameters.max_time_in_seconds = a.seconds
     sol.parameters.num_workers = a.workers

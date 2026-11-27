@@ -1,0 +1,9 @@
+name,n,cranes,status,value,bound,analytic,ub,seconds,workers,check
+uniform_n50_c3_s1_k4,4,3,OPTIMAL,390.82,390.82,230.072,,0.6,2,ok
+dock_left_n50_c3_s2_k4,4,3,OPTIMAL,573.87,573.87,268.209,,2.0,2,ok
+uniform_n50_c3_s1_k6,6,3,OPTIMAL,405.3,405.3,334.04,,1.9,2,ok
+uniform_n50_c3_s1_k8,8,3,OPTIMAL,582.93,582.93,388.024,,3.8,2,ok
+dock_left_n50_c3_s2_k6,6,3,OPTIMAL,915.35,915.35,479.823,,5.4,2,ok
+dock_left_n50_c3_s2_k8,8,3,OPTIMAL,1209.91,1209.91,609.51,,3.5,2,ok
+dock_left_n50_c3_s2_k10,10,3,OPTIMAL,1135.17,1135.17,668.313,,29.1,2,ok
+uniform_n50_c3_s1_k10,10,3,OPTIMAL,859.22,859.22,610.482,,68.6,2,ok
