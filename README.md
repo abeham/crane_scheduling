@@ -69,7 +69,7 @@ On top of that come the step's start, pick and end times, which gives 5 C + 3 pa
    - Predecessors only bound the pick: the pick is no earlier than the predecessor's crane is free.
    - A pushed crane that starts late keeps the stretch of its previous move in its swept stretch until it is free again.
 
-   With the same sequence and assignment, S under entry is never later than under strict.
+   Entry is not a strict relaxation of strict: a pushed crane that starts late keeps its old stretch for longer, so in rare cases it can wait where strict would not. In the benchmark no entry run was longer than the strict run with the same seed.
 3. The pick is S plus the deadhead; the end adds the service and the loaded travel.
 
 *Why this is all the history the decoder needs.* S never decreases along the sequence, and every crane finishes a move before it starts the next. So at S only a crane's last move can still be under way, and until the crane is free it stays inside its last swept stretch. Cranes keep their order, so a moving crane can only meet its neighbour; a crane further away is shielded by that neighbour.
@@ -117,10 +117,9 @@ This repository is a production-model user of Solventia: it tests the engine on 
    - **Measured cost.** Measured on a copy of the engine that prints the register count of each compiled lambda:
      - The strict decoder takes 19 + 43·C registers: 105, 148, 191 and 234 for 2 to 5 cranes. Each crane costs 5 arguments (its state parts), 1 constant and about 37 operations.
      - The entry decoder takes 89·C − 17: 161, 250 and 339 for 2 to 4 cranes. That leaves 6 to spare at 3 cranes and is 83 over at 4.
-   - **What is left for the follow rule.** With 3 more state parts per crane, the spare registers per crane, minus those 3 arguments, leave this many operations for the rule:
-     - 2 cranes: about 72;
-     - 3 cranes: about 33;
-     - 4 cranes: about 13, which is too few.
+   - **What is left for a follow rule.** A rule that follows a neighbour's actual position needs about 3 more state parts per crane, and registers for them and for its logic.
+     - On top of the strict decoder, that would leave about 72 operations per crane with 2 cranes, 33 with 3 and 13 with 4.
+     - On top of the entry decoder there is room only with 2 cranes: 161 of 256 registers are used. With 3 cranes it takes 250, so a follow rule could only replace the entry logic, not add to it.
    - **Contributing factors.** Every argument, every constant node and every operation takes a register. Identical constants are not merged, and C++ code that unrolls per crane grows the tape linearly in C.
 2. **A scan has at most 32 state parts** (`kMaxParts`). With the follow rule the state would be about 8 C + 3 parts, so at most 3 cranes, even with a larger tape.
 3. **The decoder's interference rule costs most of the gap, and more search doesn't recover it.**
@@ -130,6 +129,8 @@ This repository is a production-model user of Solventia: it tests the engine on 
      |---|---|---|
      | strict | 27.5–60.6 % above the optimum, mean 43.5 % | 68.4–102.4 %, mean 82.6 % |
      | entry | 0.0–24.2 %, mean 15.0 % | 34.6–69.4 %, mean 46.7 % |
+
+     The 3-crane figures rest on five prefixes of a single instance (uniform_n50_c3_s3 with 4–12 activities), so they are a weak sample.
 
    - **Not the search.** On instances this small the search sees everything the decoder can express. On the full b4like_n25_c2_s1, ten times the budget improved the strict decoder's makespan by only 0.5 %.
    - **The cause.** The strict rule waits until a neighbour's whole last move has ended whenever the step's stretch of rail comes within the safety distance of the neighbour's stretch. Where cranes share the rail, this runs almost every move one after another. On the 4-activity uniform_n50_c3_s3_k4, the strict decoder's four steps run strictly in sequence (makespan 807), while the optimum runs them side by side (399).
@@ -221,7 +222,7 @@ Every plan passes the independent check. The trivial lower bound is 3111.7 (work
 - **How it was run:** two runs at a time in one 8-thread slot of Solventia's machine lock:
 
   ```powershell
-  python bench/run_bench.py --work 2000000 --seconds 600 --threads 4 --jobs 2 --seeds 1 2 3 --extra crane_scheduling_best4.dat --out results/work2M
+  python bench/run_bench.py --work 2000000 --seconds 600 --threads 4 --jobs 2 --seeds 1 2 3 --decoder strict --extra crane_scheduling_best4.dat --out results/work2M
   ```
 
 - **Reproducible:** under a budget a run is deterministic for its seed and thread count; best4 run twice with seed 1 gave the same makespan both times.
@@ -310,7 +311,7 @@ Times and positions are rounded to 1/100, with slack, so the model is a slight r
   python bench/run_cpsat.py --results results/work2M --max-n 50 --max-cranes 3 --seconds 300 --workers 4 --jobs 2 --extra crane_scheduling_best4.dat --out results/cpsat
   ```
 
-- **Results:** all 25 schedules pass the trajectory check. Each is better than crane_run's best, by 3.7 % to 25.6 % and 11.8 % on average.
+- **Results:** all 25 schedules pass the trajectory check. Each is better than the strict decoder's best, by 3.7 % to 25.6 % and 11.8 % on average.
 - **Limit:** CP-SAT's own bound never rose above the analytic one. Its schedules are still 42 % above the bound on average, so the bound, not the schedules, is now the weak side.
 
 **A bound without interference:** [bench/relax.py](bench/relax.py) drops the safety distance, so cranes may pass each other. What is left is an assignment and sequencing problem with empty runs between activities, a circuit per crane in CP-SAT. Its bound is valid for the real problem.
@@ -325,9 +326,9 @@ Times and positions are rounded to 1/100, with slack, so the model is a slight r
 - **Each run:** CP-SAT with 2 workers and a 30-minute cap, hinted with a short crane_run plan. Larger sizes are skipped once a size hits the cap.
 - **Instances:** the three b4like_n25_c2 seeds and uniform_n50_c3_s3, four at a time in one 8-thread slot.
 - **Check:** every schedule passed the trajectory check.
-- **Output:** results are in [results/scale/scale.csv](results/scale/scale.csv), and crane_run's runs on the solved sub-instances in [crane_run_2M.csv](results/scale/crane_run_2M.csv).
+- **Output:** results are in [results/scale/scale.csv](results/scale/scale.csv), and both decoders' runs on the solved sub-instances in [vs_opt.csv](results/scale/vs_opt.csv) (the strict decoder's earlier runs are in [crane_run_2M.csv](results/scale/crane_run_2M.csv)).
 
-| Activities | Proven optimal | Time to prove | crane_run above the optimum (best of 3 seeds) |
+| Activities | Proven optimal | Time to prove | Strict decoder above the optimum (best of 3 seeds) |
 |---|---|---|---|
 | 4 | 4 of 4 | 1.4–3.8 s | 29–102 %, mean 51 % |
 | 6 | 4 of 4 | 3.2–5.9 s | 41–68 %, mean 50 % |
