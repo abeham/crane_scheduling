@@ -28,6 +28,7 @@ def main() -> int:
     ap.add_argument("--work", type=int, default=2_000_000)
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--decoders", nargs="+", default=["strict", "entry"])
+    ap.add_argument("--max-cranes", type=int, default=None)
     ap.add_argument("--out", type=Path, default=ROOT / "results/scale/vs_opt.csv")
     ap.add_argument("--summary", action="store_true", help="only summarise an existing --out")
     a = ap.parse_args()
@@ -35,7 +36,8 @@ def main() -> int:
         rows = [(r["name"], int(r["cranes"]), r["decoder"], float(r["makespan"]), r["check"], float(r["optimum"]))
                 for r in csv.DictReader(open(a.out, newline="", encoding="utf-8"))]
         return summarise(rows, a.decoders)
-    opt = [r for r in csv.DictReader(open(a.scale / "scale.csv", newline="", encoding="utf-8")) if r["status"] == "OPTIMAL"]
+    opt = [r for r in csv.DictReader(open(a.scale / "scale.csv", newline="", encoding="utf-8")) if r["status"] == "OPTIMAL"
+           and (a.max_cranes is None or int(r["cranes"]) <= a.max_cranes)]
     rows = []
     with open(a.out, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)

@@ -16,6 +16,7 @@ The chain is a list of pieces, each one crane's own move, plus the couplings bet
            own       the same crane finishing its previous move
            pred      a predecessor's end
            zone      a neighbour's free time (the entry rule)
+           lead      the start of a neighbour's last straight leg (the follow rule)
            push      a pushed crane's free time (the strict rule)
            order     the start of the previous step in the sequence
            late push a pushed crane starting late, when its previous move ends

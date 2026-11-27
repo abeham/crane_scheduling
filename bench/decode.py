@@ -74,6 +74,7 @@ def decode(inst: Inst, seq: list[int], asg: dict[int, int] | list[int], rule: st
     pos = list(inst.init)
     free = [0.0] * C
     lo, hi = list(inst.init), list(inst.init)
+    lead = [0.0] * C                  # follow: when the crane's last move enters its final straight leg
     last = [-1] * C
     setby = [-1] * C                  # the step that set free_c
     end_of: dict[int, float] = {}
@@ -102,7 +103,7 @@ def decode(inst: Inst, seq: list[int], asg: dict[int, int] | list[int], rule: st
             for d in range(C):
                 if last[d] >= 0 and last[d] in inst.preds[a]:
                     cands.append((free[d] - dead, "pred", d, dead))
-        if rule == "entry":
+        if rule in ("entry", "follow"):
             late = dead + svc
             for d in range(C):
                 for m, toward in ((d - 1, +1), (d + 1, -1)):
@@ -119,10 +120,13 @@ def decode(inst: Inst, seq: list[int], asg: dict[int, int] | list[int], rule: st
                     else:
                         thr = hi[d] + s
                         tau = 0.0 if p <= thr else (late + (P - thr) / v if m == k and P > thr else (p - thr) / v)
-                    if free[m] + tau < free[d]:
-                        cands.append((free[d] - tau, "zone", d, tau))
+                    # follow: a standing d is somewhere in its stretch only until its last leg starts
+                    T = lead[d] if rule == "follow" and not mv[d] else free[d]
+                    if free[m] + tau < T:
+                        # as an offset from free_d, so that bench/waits.py can follow it back
+                        cands.append((T - tau, "zone" if T == free[d] else "lead", d, tau + free[d] - T))
         # the largest bound; ties go to the first in the order own, pred, zone, push, order, ready
-        rank = {"own": 0, "pred": 1, "zone": 2, "push": 3, "order": 4, "ready": 5}
+        rank = {"own": 0, "pred": 1, "zone": 2, "lead": 2, "push": 3, "order": 4, "ready": 5}
         S, why, src, off = max(cands, key=lambda t: (t[0], -rank[t[1]]))
         if rule == "exact":
             S0 = S
@@ -147,6 +151,7 @@ def decode(inst: Inst, seq: list[int], asg: dict[int, int] | list[int], rule: st
                 _extend(tr[c], *(_path_k(S, pos[k], P, D, dead, svc, flow) if c == k else _path_push(move[c], pos[c], q[c], v)))
             if c == k:
                 free[c], lo[c], hi[c], last[c], setby[c] = end, nlo[c], nhi[c], a, i
+                lead[c] = pick + svc
             elif mv[c]:
                 if rule == "strict":
                     free[c] = max(free[c], S + (nhi[c] - nlo[c]) / v)
@@ -157,6 +162,7 @@ def decode(inst: Inst, seq: list[int], asg: dict[int, int] | list[int], rule: st
                     else:
                         lo[c], hi[c] = nlo[c], nhi[c]
                     free[c] = arrive[c]
+                    lead[c] = move[c]
                 setby[c] = i
             elif rule == "strict" and S > free[c]:
                 free[c], setby[c] = S, i       # strict: a standing crane is not free before S
