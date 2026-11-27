@@ -124,6 +124,15 @@ This repository is a production-model user of Solventia: it tests the engine on 
      - The strict decoder takes 19 + 43·C registers: 105, 148, 191 and 234 for 2 to 5 cranes. Each crane costs 5 arguments (its state parts), 1 constant and about 37 operations.
      - The entry decoder takes 89·C − 17: 161, 250 and 339 for 2 to 4 cranes. That leaves 6 to spare at 3 cranes and is 83 over at 4.
      - The follow decoder takes 175, 271 and 367 for 2 to 4 cranes, 7 more per crane than entry. With 3 cranes it is 15 over.
+   - **With a tape of 512 registers:**
+
+     | Decoder | 2 | 3 | 4 | 5 cranes |
+     |---|---|---|---|---|
+     | strict | 105 | 148 | 191 | 234 |
+     | entry | 161 | 250 | 339 | ≈ 428 |
+     | follow | 175 | 271 | 367 | ≈ 463, but 33 state parts |
+
+     The values for 5 cranes are extrapolated: 89 and 96 registers more per crane. So follow would fit up to 4 cranes and entry up to 5. Follow with 5 cranes also needs more than 32 state parts (`kMaxParts`, item 2). On the proven optima, follow would bring the 3-crane loss from 51 % (entry) to about 21 % (Python decoder, same search).
    - **What is left for a follow rule.** A rule that follows a neighbour's actual position needs about 3 more state parts per crane, and registers for them and for its logic.
      - On top of the strict decoder, that would leave about 72 operations per crane with 2 cranes, 33 with 3 and 13 with 4.
      - The follow decoder needs only one of those parts per crane (see [The model](#the-model)). It fits with 2 cranes and is 15 registers over with 3.
