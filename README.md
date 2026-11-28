@@ -1,8 +1,8 @@
 # crane_scheduling
 
-Scheduling gantry cranes that share one runway, modelled with the [Solventia](https://github.com/Solentia-GmbH/Solventia) engine (branch `release/lib`, tag `lib-0.1.0`), plus a parameterisable instance generator and a benchmark set.
+Scheduling gantry cranes that share one runway, modelled with the [Solventia](https://github.com/Solentia-GmbH/Solventia) engine (branch `main` at `1f90646`; earlier results used tag `lib-0.1.0`), plus a parameterisable instance generator and a benchmark set.
 
-The problem follows the Hexaly model `crane_scheduling_best4.lsp` (not in the repository): `C` cranes on a rail can't pass each other and must keep `SafetyDistance` between neighbours. Each activity carries one load from its pickup to its dropoff position, on one crane, no earlier than its ready time and by its due date. Precedences say which activities must be finished before another may start: typically the loads that block a bay must be relocated first. A crane that is in the way is pushed aside. Minimise the makespan.
+The problem: `C` cranes on a rail can't pass each other and must keep `SafetyDistance` between neighbours. Each activity carries one load from its pickup to its dropoff position, on one crane, no earlier than its ready time and by its due date. Precedences say which activities must be finished before another may start: typically the loads that block a bay must be relocated first. A crane that is in the way is pushed aside. Minimise the makespan.
 
 | Path | What it holds |
 |---|---|
@@ -26,9 +26,11 @@ cmake --build build --config Release --parallel 8
 build\Release\crane_run.exe crane_scheduling_best4.dat 60 --threads 8 --seed 1 --out best4.plan
 ```
 
-`-DSOLVENTIA_GIT=<path or URL>` and `-DSOLVENTIA_TAG=<tag, branch or commit>` choose where the engine comes from (default: the GitHub repository at `lib-0.1.0`). Build Release: the engine is slow in Debug.
+`-DSOLVENTIA_GIT=<path or URL>` and `-DSOLVENTIA_TAG=<tag, branch or commit>` choose where the engine comes from (default: the GitHub repository at `main`, commit `1f90646`). Build Release: the engine is slow in Debug.
 
-`crane_run <instance> <seconds> [--threads n] [--seed s] [--work units] [--decoder auto|strict|entry|follow] [--out plan.txt]` prints the plan's check and a last line `RESULT <makespan> <feasible 0|1> <seconds>`. Exit code 0 means the plan passed the independent check, 2 means it failed, 1 means bad input. `--work` sets a fixed work budget per thread (Solventia's `Hints::work`). The run is then reproducible for a given seed and thread count, and independent of machine load; `<seconds>` becomes a cap. `--decoder` chooses the decoder's rule for a neighbour that is still moving ([The model](#the-model)). The default, `auto`, is `follow` with 2 cranes, `entry` with 3, and `strict` with 4 and 5. The plan file has one line per step:
+The model needs `main` at `4386268` or later: a scan lambda of any size, up to 1 024 state parts, and `Int()`. No library tag has these yet; `lib-0.1.0` and `lib-0.2.0` still stop at 256 registers and 32 parts and no longer build this model. On `main` the strict, entry and follow decoders give the same plans as on `lib-0.1.0` (best4 seed 1: 5916.771, 5412.795 and 4660.988; dock_both_n50_c4_s1 and long_n100_c5_s1 with strict: 9532.0 and 7199.5), so the earlier results below still stand.
+
+`crane_run <instance> <seconds> [--threads n] [--seed s] [--work units] [--decoder auto|strict|entry|follow|track] [--out plan.txt]` prints the plan's check and a last line `RESULT <makespan> <feasible 0|1> <seconds>`. Exit code 0 means the plan passed the independent check, 2 means it failed, 1 means bad input. `--work` sets a fixed work budget per thread (Solventia's `Hints::work`). The run is then reproducible for a given seed and thread count, and independent of machine load; `<seconds>` becomes a cap. `--decoder` chooses the decoder's rule for a neighbour that is still moving ([The model](#the-model)). The default, `auto`, is `track` with every crane count. Every decoder works with 1 to 5 cranes. The plan file has one line per step:
 
 - the activity and the crane;
 - the start, pick and end times;
@@ -45,10 +47,10 @@ build\Release\crane_run.exe crane_scheduling_best4.dat 60 --threads 8 --seed 1 -
 - the stretch of rail swept in its last move;
 - its last activity.
 
-On top of that come the step's start, pick and end times, which gives 5 C + 3 parts. A step for activity *a* on crane *k*:
+On top of that come the step's start, pick and end times, which gives 5 C + 3 parts. The track decoder keeps, instead of the swept stretch, each crane's last 8 breakpoints (time, position) and the end of its last activity: 18 C + 3 parts. A step for activity *a* on crane *k*:
 
-1. *k* goes to the pickup, then to the dropoff. Every other crane *c* is pushed just far enough to keep |c − k|·safety to *k*, as in the Hexaly model. The cranes that move form one block of neighbours around *k*.
-2. When the step starts, and when each crane starts moving in it, is decided by one of three rules (`--decoder`).
+1. *k* goes to the pickup, then to the dropoff. Every other crane *c* is pushed just far enough to keep |c − k|·safety to *k*. The cranes that move form one block of neighbours around *k*.
+2. When the step starts, and when each crane starts moving in it, is decided by one of four rules (`--decoder`).
 
    **strict**, the original rule. The step starts at S, the maximum of:
    - the previous step's S;
@@ -59,7 +61,7 @@ On top of that come the step's start, pick and end times, which gives 5 C + 3 pa
 
    All moving cranes start at S at the same speed. A pushed crane never travels further than the crane that pushes it, so it is out of the way in time.
 
-   **entry**, used up to 3 cranes. A neighbour is only waited for as long as it could actually be met:
+   **entry**. A neighbour is only waited for as long as it could actually be met:
    - *k* starts at S, and S is at least its own free time.
    - A pushed crane starts its move as soon as it is free, at max(S, its free time).
    - A moving crane *m* and its neighbour *d* on the side away from *k*: *m* must not come within the safety distance of *d*'s last swept stretch before *d* is free.
@@ -71,13 +73,23 @@ On top of that come the step's start, pick and end times, which gives 5 C + 3 pa
 
    Entry is not a strict relaxation of strict: a pushed crane that starts late keeps its old stretch for longer, so in rare cases it can wait where strict would not. In the benchmark no entry run was longer than the strict run with the same seed.
 
-   **follow**, used with 2 cranes. As entry, but for a neighbour *d* that doesn't move in this step, the bound is when *d*'s last move entered its final straight leg (its loaded move, or its push), not when *d* is free.
+   **follow**. As entry, but for a neighbour *d* that doesn't move in this step, the bound is when *d*'s last move entered its final straight leg (its loaded move, or its push), not when *d* is free.
    - Only before that can *d* be anywhere in its swept stretch.
    - From then on it moves at full speed, either away from *m*, which can then follow it, or towards its final position, which *m*'s targets keep clear of.
    - It needs one more state part per crane, the time that leg starts.
+
+   **track**, the default. As entry, but the decoder knows every crane's trajectory from S on exactly, and waits only as long as a move would actually meet it.
+   - Each crane keeps its last 8 breakpoints. S never decreases, so what came before S is never needed again; a crane that moves keeps the breakpoints of its unfinished move and appends its new ones.
+   - For each pair of neighbours, the crane nearer *k*, *m*, moves towards the other, *d*, or neither moves. *m*'s new path is known as offsets from its start. It must stay at least the safety distance behind *d*'s trajectory at all times.
+   - The bound is the last start from which *m* would still come too close. Both paths are piecewise linear (full speed or standing), so that start lies at a breakpoint of one of them: at a breakpoint of *m*'s path, the last time *d* is still in the way of that position; at a breakpoint of *d*'s, the first offset at which *m* would be past it. It is computed in closed form, with no search.
+   - If *d* is pushed in the same step, it starts when it is free and then moves away at full speed, so the bound is at most *d*'s free time. A pushed *m* starts at max(S, its free time), so its bound limits S only beyond its free time.
+   - A predecessor bounds the pick by its own end, not by when its crane is free.
+   - A crane is not pushed before the oldest breakpoint it keeps; with 8 breakpoints this sets the start of 0.01 % of steps in random plans.
+   - It never takes a window before a neighbour arrives: a start that would slip through ahead of *d* is not used.
+   - On the 26 routings of [Where the entry decoder loses](#where-the-entry-decoder-loses) it gives the same makespans as the *exact* rule, which searches the whole history in continuous time. So the state no longer loses anything.
 3. The pick is S plus the deadhead; the end adds the service and the loaded travel.
 
-*Why this is all the history the decoder needs.* S never decreases along the sequence, and every crane finishes a move before it starts the next. So at S only a crane's last move can still be under way, and until the crane is free it stays inside its last swept stretch. Cranes keep their order, so a moving crane can only meet its neighbour; a crane further away is shielded by that neighbour.
+*Why this is all the history the decoder needs* (strict, entry and follow; track keeps the trajectories themselves). S never decreases along the sequence, and every crane finishes a move before it starts the next. So at S only a crane's last move can still be under way, and until the crane is free it stays inside its last swept stretch. Cranes keep their order, so a moving crane can only meet its neighbour; a crane further away is shielded by that neighbour.
 
 **Ranges.** The push targets depend only on the crane, pickup and dropoff. So whether every crane stays within `[MinPos_c, MaxPos_c]` is known per activity and crane in advance. The crane domain of each activity is exactly the cranes for which it does, which is an interval. Nothing is penalised.
 
@@ -90,78 +102,48 @@ On top of that come the step's start, pick and end times, which gives 5 C + 3 pa
 
 It checks that no crane's moves overlap in time, and the ready times, predecessors and due dates. It also checks the safety distance and the ranges at every breakpoint of every trajectory, which is exact for piecewise-linear motion. It doesn't reuse the decoder's rules.
 
-### Differences from the Hexaly model
+### Modelling choices
 
-The decoder is a safe restriction of the `.lsp` model, not a one-to-one port, so makespans are not directly comparable with Hexaly runs of the `.lsp`.
-
-- **Following.** When a crane follows a neighbour that moves away in the same direction, the `.lsp` lets it wait only until the neighbour's pickup.
-  - The **strict** decoder waits until the neighbour's whole move has ended. This is the main source of its conservatism.
-  - The **entry** decoder only waits until the crane would come within the safety distance of the stretch the neighbour swept. That is far less, but it still treats the whole stretch as occupied until the neighbour is free.
-  - The **follow** decoder waits only until the neighbour has entered its last straight leg. That is close to the `.lsp`'s rule, which waits only until the neighbour's pickup, and safer. It needs one more state part per crane and fits Solventia's tape only with 2 cranes.
-- **Deadhead sweep.** The `.lsp` doesn't count the sweep of the empty run to the pickup for interference; here it counts.
 - **Start order.** Steps start in sequence order, i.e. the sequence is the start-time order.
-- **Allowed.** The `.lsp` reads an `Allowed` block that `crane_scheduling_best4.dat` doesn't contain; it also tests it with a decision index (`AllowedOne[act][c]` with `c` undefined). Here `Allowed` is optional (detected by the number of values), must be contiguous per activity, and is intersected with the range-feasible cranes.
+- **Deadhead sweep.** The empty run to the pickup counts for interference like any other move.
+- **Allowed.** The optional `Allowed` block is detected by the number of values, must be contiguous per activity, and is intersected with the range-feasible cranes.
 
 ### Limits
 
-- **At most 5 cranes.** A Solventia scan has at most 32 state parts, and its lambda must fit the engine's tape of 256 registers. Five cranes use 28 parts and fit the tape. More cranes would need a custom decoder operator.
-- **The entry decoder only up to 3 cranes.** It needs no more state parts, but more registers: 89·C − 17, so 250 for 3 cranes and 339 for 4. The 4- and 5-crane instances use the strict decoder.
-- **The follow decoder only with 2 cranes.** It needs one more state part per crane and 175 registers for 2 cranes. With 3 it would need 271.
+- **At most 5 cranes,** the generator's limit (`kMaxCranes`). The engine no longer limits it: track takes 18 C + 3 state parts, 93 with 5 cranes, of the 1 024 a scan may have.
 - **Positions are not decisions.** Pushes are the minimal ones, so a crane is never parked out of the way on purpose.
+- **Moves are straight and start with their step.** An empty crane drives straight to its pickup at full speed, starting at S, and picks up on arrival. It doesn't go ahead and wait at the pickup, and it doesn't follow a neighbour part of the way. This is most of what is left to the proven optima ([The track decoder](#the-track-decoder)).
 
 ### Findings for Solventia development
 
-This repository is a production-model user of Solventia: it tests the engine on a real industrial problem. What the model ran into with `lib-0.1.0`:
+This repository is a production-model user of Solventia: it tests the engine on a real industrial problem. What the model ran into with `lib-0.1.0`, and what `main` has changed since:
 
-1. **The lambda tape of 256 registers is too small for this problem.**
-   - **The limit.** It is `prototypes/engine/include/solventia/ops/core.hpp:125`, and it fails with `prototype: lambda too large for the tape`.
-   - **What it forces.** The first, straightforward decoder failed at 3 cranes. To reach 5, the lambda had to be cut down by hand:
-     - only adjacent crane pairs are checked;
-     - range feasibility moved into the crane domain;
-     - shared terms are computed once.
-   - **What it blocks.** The entry decoder ([The model](#the-model)) needs no more state, only more registers, and it fits only up to 3 cranes. The follow decoder needs one more state part per crane and fits only with 2 cranes. So the register limit, not the problem, decides the decoder: follow with 2 cranes, entry with 3, and the strict, conservative restriction with 4 and 5.
-   - **Measured cost.** Measured on a copy of the engine that prints the register count of each compiled lambda:
-     - The strict decoder takes 19 + 43·C registers: 105, 148, 191 and 234 for 2 to 5 cranes. Each crane costs 5 arguments (its state parts), 1 constant and about 37 operations.
-     - The entry decoder takes 89·C − 17: 161, 250 and 339 for 2 to 4 cranes. That leaves 6 to spare at 3 cranes and is 83 over at 4.
-     - The follow decoder takes 175, 271 and 367 for 2 to 4 cranes, 7 more per crane than entry. With 3 cranes it is 15 over.
-   - **With a tape of 512 registers:**
-
-     | Decoder | 2 | 3 | 4 | 5 cranes |
-     |---|---|---|---|---|
-     | strict | 105 | 148 | 191 | 234 |
-     | entry | 161 | 250 | 339 | ≈ 428 |
-     | follow | 175 | 271 | 367 | ≈ 463, but 33 state parts |
-
-     The values for 5 cranes are extrapolated: 89 and 96 registers more per crane. So follow would fit up to 4 cranes and entry up to 5. Follow with 5 cranes also needs more than 32 state parts (`kMaxParts`, item 2). On the proven optima, follow would bring the 3-crane loss from 51 % (entry) to about 21 % (Python decoder, same search).
-   - **What is left for a follow rule.** A rule that follows a neighbour's actual position needs about 3 more state parts per crane, and registers for them and for its logic.
-     - On top of the strict decoder, that would leave about 72 operations per crane with 2 cranes, 33 with 3 and 13 with 4.
-     - The follow decoder needs only one of those parts per crane (see [The model](#the-model)). It fits with 2 cranes and is 15 registers over with 3.
-   - **What it costs.** With 3 cranes the follow rule would bring the loss to the proven optima from 51.1 % to 20.8 % (Python decoder, the same search). The lambda would have to fit 271 registers into 256. The obvious savings are on the engine's side: merging identical constants and repeated comparisons.
-   - **Contributing factors.** Every argument, every constant node and every operation takes a register. Identical constants are not merged, and C++ code that unrolls per crane grows the tape linearly in C.
-2. **A scan has at most 32 state parts** (`kMaxParts`). The follow decoder has 6 C + 3 parts, so even with a larger tape it could go to at most 4 cranes. Following a neighbour's exact position (its start time, start and via point, about 8 C + 3 parts) would allow at most 3.
-3. **The decoder's interference rule costs most of the gap, and more search doesn't recover it.**
-   - **The evidence.** CP-SAT proved the optimum of 18 sub-instances with 4–12 activities ([How far from optimal?](#how-far-from-optimal)). With the benchmark budget (2 000 000 moves, 4 threads, best of seeds 1–3):
+1. **Resolved on `main` (`4386268`): the lambda tape of 256 registers was too small for this problem.**
+   - **The limit was** `prototypes/engine/include/solventia/ops/core.hpp:125` in `lib-0.1.0` (and still in `lib-0.2.0`): `prototype: lambda too large for the tape`.
+   - **What it forced.** The first decoder failed at 3 cranes, and reaching 5 took hand-cutting: only adjacent pairs checked, range feasibility in the crane domain, shared terms once. Then the register limit, not the problem, decided the decoder: follow with 2 cranes, entry with 3, strict with 4 and 5.
+   - **Measured cost** (a copy of the engine that printed each lambda's register count): strict 19 + 43·C registers, entry 89·C − 17, follow 175, 271 and 367 for 2 to 4 cranes. Every argument, constant and operation took a register.
+   - **Now.** The tape is sized by the lambda (on the stack up to 256 registers, beyond in a buffer of the thread), equal constants share a register, and the error names the operator and the count. Every decoder runs with every crane count; track's larger lambda costs time per move (item 4).
+2. **Resolved on `main` (`4386268`): a scan had at most 32 state parts** (`kMaxParts`). Follow needs 6 C + 3 and track 18 C + 3, 93 with 5 cranes; a scan now takes up to 1 024. The template spelling makes every part a lambda parameter, so MSVC's limit on parameters is the next one (it compiled 201).
+3. **The decoder's interference rule cost most of the gap; with the larger tape it no longer does.**
+   - **The evidence.** CP-SAT proved the optimum of 26 sub-instances with 4–12 activities ([How far from optimal?](#how-far-from-optimal)). With the benchmark budget (2 000 000 moves, 4 threads, best of seeds 1–3):
 
      | Decoder | 2 cranes (13) | 3 cranes (13) |
      |---|---|---|
      | strict | 27.5–60.6 % above the optimum, mean 43.5 % | 56.9–102.4 %, mean 84.9 % |
      | entry | 0.0–24.2 %, mean 15.0 % | 26.7–71.3 %, mean 51.1 % |
-     | follow | 0.0–9.8 %, mean 4.8 % | – (doesn't fit) |
+     | follow | 0.0–9.8 %, mean 4.8 % (3 at the optimum) | 0.0–36.7 %, mean 15.5 % (1) |
+     | track | 0.0–8.1 %, mean 2.2 % (5 at the optimum) | 0.0–12.1 %, mean 4.3 % (2) |
 
-     The 2-crane instances are prefixes of the three b4like_n25_c2 instances. The 3-crane ones are prefixes of uniform_n50_c3_s3 (4–12 activities), uniform_n50_c3_s1 and dock_left_n50_c3_s2 (4–10 activities each; [results/scale3/](results/scale3/)).
+     The 2-crane instances are prefixes of the three b4like_n25_c2 instances. The 3-crane ones are prefixes of uniform_n50_c3_s3 (4–12 activities), uniform_n50_c3_s1 and dock_left_n50_c3_s2 (4–10 activities each; [results/scale3/](results/scale3/)). Follow and track at 3 cranes ran on `main` (tape sized by the lambda); the rows above them on `lib-0.1.0`, which gives the same plans.
 
-   - **Not the search.** On instances this small the search sees everything the decoder can express. On the full b4like_n25_c2_s1, ten times the budget improved the strict decoder's makespan by only 0.5 %.
-   - **The cause.** The strict rule waits until a neighbour's whole last move has ended whenever the step's stretch of rail comes within the safety distance of the neighbour's stretch. Where cranes share the rail, this runs almost every move one after another. On the 4-activity uniform_n50_c3_s3_k4, the strict decoder's four steps run strictly in sequence (makespan 807), while the optimum runs them side by side (399).
-   - **What the entry decoder recovers.** It waits only until a crane would come within the safety distance, and it starts each pushed crane as soon as it is free. That needs no new state, only registers, so it fits only up to 3 cranes (item 1). It recovers about two thirds of the loss with 2 cranes and almost half with 3.
-   - **Where the rest goes** ([Where the entry decoder loses](#where-the-entry-decoder-loses)). With the full history of every crane, the same moves and the same search, the decoder would be 3.8 % above the optimum with 2 cranes and 12.3 % with 3. So most of what is left is the compression of the history into the scan's state.
-   - **What the follow decoder recovers** (2 cranes): it bounds a waiting step by when the neighbour entered its last straight leg, not by when the neighbour is free. That brings the loss to the proven optima down to 4.8 % (0–9.8 %), with crane_run's own search and the benchmark budget.
-   - **What is still missing.**
-     - With 3 cranes, the follow rule doesn't fit the tape (item 1), so the 3-crane instances keep entry's 51 %.
-     - Every move starts as early as possible, and pushes are minimal. With the full history the loss would still be 3.8 % with 2 cranes and 12.3 % with 3 ([Where the entry decoder loses](#where-the-entry-decoder-loses)).
-4. **Smaller notes:**
-   - The error names neither the lambda nor its register count, so finding the margin takes trial and error.
-   - The scan's arity is fixed by the lambda's signature. A model with a runtime number of resources needs a template per count and a dispatch. A generic variadic lambda (`[](auto... a)`) works for this.
-   - `Int` has no default constructor, so `std::array<Int, C>` needs care.
+   - **The cause was the rule.** The strict rule waits until a neighbour's whole last move has ended whenever the step's stretch of rail comes within the safety distance of the neighbour's stretch. On the 4-activity uniform_n50_c3_s3_k4, its four steps run strictly in sequence (makespan 807), while the optimum runs them side by side (399). Entry and follow wait less, but each still treats part of a neighbour's move as occupied.
+   - **What the register limit cost.** Entry needs no new state and follow one part per crane; both were held to 2 and 3 cranes by the tape alone (item 1). Track, which keeps every crane's trajectory, was out of reach.
+   - **What track recovers.** It waits only as long as a move would actually meet a neighbour's trajectory. On the same routings it gives exactly the makespans of the *exact* rule, which checks the whole history in continuous time ([Where the entry decoder loses](#where-the-entry-decoder-loses)). So the compression of the history into the scan's state no longer costs anything.
+   - **What is left is not the engine** ([The track decoder](#the-track-decoder)). On every sub-instance small enough to enumerate (k ≤ 6), crane_run's best is exactly the best makespan any sequence and crane assignment gives with track. On four of the larger ones, five times the budget gave the same makespans. The rest of the gap is the decoder's move model: straight moves that start with their step, the pick right on arrival, minimal pushes.
+4. **A large lambda now runs, but each move costs more.** On long_n200_c5_s1 (5 cranes, 200 activities, 2 000 000 moves, 4 threads, alone in the machine-lock slot) the track decoder took 852 s and the strict one 115 s, 7.4 times as long, for a 39 % shorter makespan (7494.5 against 12258.5). Track's lambda for a neighbour pair evaluates d's 9 breakpoints against m's path in closed form, with many repeated selections (`iif` on the same condition) and repeated subexpressions; no register count was measured this time. Two engine-side changes would help: merging equal subexpressions in `compile` (planned as T1 in Solventia's wave 10 note), and evaluating only the pairs whose cranes move, which a straight-line tape can't do.
+5. **Smaller notes:**
+   - Resolved on `main`: the error now names the operator, the registers needed and the limit; `Int()` is the constant 0, so `std::array<Int, C>` works (track uses it).
+   - Still open: the scan's arity is fixed by the lambda's signature. A model with a runtime number of resources needs a template per count and a dispatch; a generic variadic lambda (`[](auto... a)`) works for this. Here that is 5 crane counts times 4 rules, 20 instantiations of the scan. The run-time spelling planned as T1 in Solventia's wave 10 note would remove it.
 
 ## Instance format
 
@@ -343,6 +325,93 @@ Against the 300 s CP-SAT schedules, which started from strict plans, the entry d
 
 The 2-crane families are now within 7–8 % of the lower bound, the mean makespan over seeds. Where there are 3 or more cranes, the decoder is still the main loss.
 
+### The track decoder
+
+Track is the default (`--decoder auto`) for every crane count. It needs Solventia `main` ([Build and run](#build-and-run)).
+
+**Checks.**
+- **Independent check:** every crane_run plan below passes it.
+- **Python replay:** [bench/decode.py](bench/decode.py) has the same rule. It replays crane_run's track plans exactly, at 2 to 5 cranes (best4, uniform_n50_c3_s1, dock_both_n50_c4_s1, cross_dock_n80_c4_s2, long_n100_c5_s1; largest difference 5e-9).
+- **Random decodes:** [bench/randcheck.py](bench/randcheck.py) decodes random sequences and crane assignments and checks them with bench/trajcheck.py in continuous time. All 6 240 pass: 40 per instance on all 78 instances, plus 40 per instance of their first 12 activities ([results/randcheck_track.txt](results/randcheck_track.txt), [results/randcheck_track_prefix12.txt](results/randcheck_track_prefix12.txt)). The same check fails every decode when track's bounds are switched off.
+- **Knot overflow:** in those random plans, the bound that keeps a crane's 8 breakpoints from overflowing sets 0.01 % of starts. With 6 breakpoints it set 1.6 %, and on cross_dock_n80_c4_s2 it made a plan 0.8 % longer, so the model keeps 8.
+
+**Against proven optima** ([results/scale/vs_opt_track.csv](results/scale/vs_opt_track.csv), [results/scale3/vs_opt_track.csv](results/scale3/vs_opt_track.csv), [results/scale45/vs_opt.csv](results/scale45/vs_opt.csv)): crane_run, benchmark budget (2 000 000 moves, 4 threads), best of seeds 1–3. The 4- and 5-crane optima are new. [bench/scale.py](bench/scale.py) cut the first 4, 6 and 8 activities of dock_both_n50_c4_s1, cross_dock_n80_c4_s1, long_n100_c5_s1 and long_n100_c5_s2, and CP-SAT proved each in under a minute ([results/scale45/](results/scale45/)).
+
+| Cranes | Instances | strict | follow | track | track at the optimum |
+|---|---|---|---|---|---|
+| 2 | 13 | 43.5 % | 4.8 % | 2.2 % (0–8.1 %) | 5 |
+| 3 | 13 | 84.9 % | 15.5 % | 4.3 % (0–12.1 %) | 2 |
+| 4 | 6 | 82.8 % | 17.0 % | 6.4 % (0–14.0 %) | 1 |
+| 5 | 6 | 46.9 % | 6.1 % | 3.4 % (0–15.7 %) | 4 |
+
+"At the optimum" means within CP-SAT's rounding (0.1 %).
+
+**Where the rest comes from.** Three tests split what is left between search and the decoder's move model:
+
+- **The floor** ([bench/floor.py](bench/floor.py)) is the best makespan track can express at all. It decodes every sequence that keeps the precedences with every crane assignment. That is feasible for the 16 sub-instances with up to 6 activities (4 with 4 or 5 cranes).
+  - crane_run's best equals the floor on all 16. So on these, the search finds everything the decoder can express.
+  - The floor itself is at the optimum on 10 of the 16. It is above on 6: by 1.1 % (2 cranes), 1.0 %, 6.0 %, 8.0 % and 12.1 % (3 cranes), and 14.0 % (dock_both_n50_c4_s1_k4).
+- **Five times the budget** (10 000 000 moves, seed 1) on the four larger sub-instances with the largest losses: b4like_n25_c2_s1_k8 (8.1 %), b4like_n25_c2_s3_k10, uniform_n50_c3_s1_k8 (11.7 %) and uniform_n50_c3_s3_k12. All four gave exactly the makespans of the 2 000 000-move runs.
+- **The optimum's own cranes** ([bench/optroute.py](bench/optroute.py)): with them fixed, a Python sequence search reaches 3.3 % above the optimum with 2 cranes, 6.1 % with 3, 17.2 % with 4 and 8.8 % with 5. That is an upper bound, since the search is not exhaustive; crane_run's own search, which may change the cranes too, does better everywhere.
+
+So the remaining gap, 2–6 % on average, is the move model, not the search or the engine:
+
+- **Moves start with their step and go straight.** An empty crane leaves for its pickup at S and picks up on arrival. Since S follows the sequence, a crane can't go ahead to its pickup and wait there, and it can't move part of the way and wait behind a neighbour. On uniform_n50_c3_s3_k4, in the optimum (398.6), crane 0 is at its pickup by about t = 37 and waits there until 200.5. Crane 2 heads for its pickup early, follows crane 1 and is pushed back by crane 1's loaded move. The best track can express is 430.6 (8.0 %).
+- **Pushes are minimal.** A crane is never parked out of the way on purpose.
+- **No slipping through ahead.** Track never starts a move that would pass before a neighbour arrives. On the 26 routings of the next section this costs nothing (track equals *exact*, which does allow it).
+
+Closing that needs a different move model, for example a deadhead that may end before the pick (a wait at the pickup), with its own safety argument. That is a change to the decoder, not to the engine.
+
+**Run time.** Track costs more per move than the other rules:
+- best4, 2 cranes: 54 s alone, against follow's 20 s and strict's 13 s;
+- long_n200_c5_s1: 852 s against strict's 115 s ([finding 4](#findings-for-solventia-development)).
+
+Set-up isn't the cost: long_n200_c5_s1 with 10 moves takes 0.8 s.
+
+**The benchmark with track** ([results/work2M_track/](results/work2M_track/)):
+
+- **Instances and budget:** all 78 instances plus best4, at seed 1 only. 2 000 000 moves per thread, 4 threads, two runs at a time in one 8-thread slot, with a cap of 3000 s:
+
+  ```powershell
+  python bench/run_bench.py --work 2000000 --seconds 3000 --threads 4 --jobs 2 --seeds 1 --decoder track --extra crane_scheduling_best4.dat --out results/work2M_track
+  ```
+
+- **Check:** all 79 plans are feasible and pass the independent check, and bench/decode.py replays every one of them exactly (`python bench/replay.py --rule track results/work2M_track/plans/*.plan`).
+- **best4:** 4575.3 with seed 1, in 89.7 s, two runs at a time. Its best lower bound is 4365.7, so the plan is at most 4.8 % above the optimum.
+- **Run time:** 284 s per run on average: 119 s with 2 cranes, 237 s with 3, 479 s with 4 and 863 s with 5. The 79 runs took 3.1 hours.
+
+| Family | Runs | Change against strict, seed 1: mean | Min | Max | Against the best earlier decoder, seed 1: mean | Max |
+|---|---|---|---|---|---|---|
+| b4like | 9 | −20.3 % | −30.5 % | −12.3 % | −0.6 % | +4.0 % |
+| uniform | 12 | −34.6 % | −49.5 % | −17.1 % | −14.3 % | −0.8 % |
+| dock_left | 12 | −33.9 % | −42.0 % | −20.3 % | −15.3 % | +0.5 % |
+| dock_both | 12 | −52.1 % | −59.1 % | −45.0 % | −46.8 % | −33.7 % |
+| cross_dock | 9 | −46.1 % | −60.6 % | −27.9 % | −28.4 % | +0.7 % |
+| dynamic | 6 | −27.4 % | −38.6 % | −16.6 % | −16.7 % | −9.1 % |
+| long | 12 | −26.5 % | −38.9 % | −13.3 % | −26.5 % | −13.3 % |
+| blocking | 6 | −20.5 % | −25.6 % | −17.1 % | −0.3 % | +1.8 % |
+| best4 | 1 | −22.7 % | | | −1.8 % | |
+
+"The best earlier decoder" is the best of strict, entry and follow with the same seed. By crane count, the change against strict is −23.9 % with 2 cranes, −41.1 % with 3, −42.4 % with 4 and −31.3 % with 5.
+
+**Not always better.** On 8 of the 30 two-crane instances, follow's or entry's seed-1 plan is shorter, by up to 4.0 % (b4like_n100_c2_s3: 7704.1 against follow's 7410.3). Track's bound on a step is never later than follow's from the same state, but the searches take different paths. More seeds would show whether that is noise.
+
+**Gaps:** [results/gaps_track.md](results/gaps_track.md) (`python bench/gaps.py --results results/work2M results/work2M_track --out results/gaps_track.md`). Its "lost" column is 0 because gaps.py sees only the track plans, not the 8 shorter ones above, so read the gap to the best LB only.
+
+| Family | Gap to best LB, track (seed 1) | Before: every decoder at its best (mean of seeds 1–3) |
+|---|---|---|
+| b4like | 6.6 % | 7.4 % |
+| blocking | 7.4 % | 8.4 % |
+| best4 | 4.8 % | 7.5 % |
+| uniform | 9.1 % | 30.8 % |
+| dock_left | 11.2 % | 34.8 % |
+| dock_both | 14.6 % | 123.1 % |
+| dynamic | 16.3 % | 40.8 % |
+| cross_dock | 19.1 % | 93.7 % |
+| long | 23.7 % | 70.5 % |
+
+Every family is now within 25 % of the best lower bound. On the sub-instances with a proven optimum, track is 2–6 % above it ([Against proven optima](#the-track-decoder)), so most of what is left on the larger instances is likely the lower bound's weakness, not the plans'.
+
 ### Where the entry decoder loses
 
 This splits the entry decoder's loss to the proven optima ([finding 3](#findings-for-solventia-development)) into its causes, on the 26 sub-instances with a proven optimum.
@@ -382,12 +451,12 @@ With 3 cranes, almost two thirds of the makespan is spent on other cranes' moves
 
 **What closes it:** knowing when a neighbour is past the part of its last move that can be anywhere in its stretch. The follow decoder keeps when the neighbour's last straight leg started, one more state part per crane.
 
-| Cranes | Entry | Follow, same routing | Follow with search (Python) | Follow, crane_run | Exact with search |
-|---|---|---|---|---|---|
-| 2 (13) | 15.0 % | 12.9 % | 8.3 % | 4.8 % | 3.8 % |
-| 3 (13) | 51.1 % | 32.6 % | 20.8 % | – (271 registers) | 12.3 % |
+| Cranes | Entry | Follow, same routing | Track, same routing | Exact, same routing | Follow with search (Python) | Follow, crane_run | Track, crane_run | Exact with search (Python) |
+|---|---|---|---|---|---|---|---|---|
+| 2 (13) | 15.0 % | 12.9 % | 12.7 % | 12.7 % | 8.3 % | 4.8 % | 2.2 % | 3.8 % |
+| 3 (13) | 51.1 % | 32.6 % | 27.5 % | 27.5 % | 20.8 % | 15.5 % | 4.3 % | 12.3 % |
 
-The follow rule passes the trajectory check on 7 800 random decodes, with 2 and 3 cranes. crane_run's search does better than the Python one (4.8 % against 8.3 %), so the Python column understates what crane_run would reach with 3 cranes if the rule fit.
+The follow rule passes the trajectory check on 7 800 random decodes, with 2 and 3 cranes. crane_run's search does better than the Python one, so the Python columns understate what a rule reaches. Track gives exactly exact's makespan on each of the 26 routings, in closed form instead of exact's search over start times; [The track decoder](#the-track-decoder) has the rest.
 
 ### How far from optimal?
 

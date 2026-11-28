@@ -5,6 +5,12 @@
 
 strict, entry  the rules of src/model.cpp, step by step (bench/vs_opt.py replays crane_run's
                plans with them and they must agree exactly).
+track          the same moves as entry, but every crane's pending trajectory is kept as its last
+               KNOTS breakpoints (time, position), and each moving crane m starts no earlier
+               than the last start from which its path would still come within safety of its
+               neighbour d's trajectory (exact, in closed form; src/model.cpp has the same rule).
+               It never takes a window before the neighbour arrives, and a crane pushed while
+               its kept knots would overflow waits until the oldest it needs has passed.
 exact          the same moves (k to the pickup, service, to the dropoff; every other crane
                pushed just far enough, each pushed crane starting as soon as it is free), but
                the step starts at the earliest time from which the new moves are safe against
@@ -79,6 +85,7 @@ def decode(inst: Inst, seq: list[int], asg: dict[int, int] | list[int], rule: st
     setby = [-1] * C                  # the step that set free_c
     end_of: dict[int, float] = {}
     tr = [[(0.0, x)] for x in inst.init]   # exact: every crane's trajectory
+    kn = [[(0.0, x)] * KNOTS for x in inst.init]   # track: each crane's last KNOTS breakpoints
     prevS = 0.0
     plan = Plan()
     for i, a in enumerate(seq):
@@ -102,7 +109,9 @@ def decode(inst: Inst, seq: list[int], asg: dict[int, int] | list[int], rule: st
             cands.append((free[k], "own", k, 0.0))
             for d in range(C):
                 if last[d] >= 0 and last[d] in inst.preds[a]:
-                    cands.append((free[d] - dead, "pred", d, dead))
+                    # track: the predecessor's own end (a later push of its crane doesn't count)
+                    T = end_of[last[d]] if rule == "track" else free[d]
+                    cands.append((T - dead, "pred", d, dead + free[d] - T))
         if rule in ("entry", "follow"):
             late = dead + svc
             for d in range(C):
@@ -125,8 +134,10 @@ def decode(inst: Inst, seq: list[int], asg: dict[int, int] | list[int], rule: st
                     if free[m] + tau < T:
                         # as an offset from free_d, so that bench/waits.py can follow it back
                         cands.append((T - tau, "zone" if T == free[d] else "lead", d, tau + free[d] - T))
+        if rule == "track":
+            cands += _track_bounds(inst, kn, k, P, D, q, mv, dead, flow)
         # the largest bound; ties go to the first in the order own, pred, zone, push, order, ready
-        rank = {"own": 0, "pred": 1, "zone": 2, "lead": 2, "push": 3, "order": 4, "ready": 5}
+        rank = {"own": 0, "pred": 1, "zone": 2, "lead": 2, "track": 2, "knots": 3, "push": 3, "order": 4, "ready": 5}
         S, why, src, off = max(cands, key=lambda t: (t[0], -rank[t[1]]))
         if rule == "exact":
             S0 = S
@@ -149,6 +160,11 @@ def decode(inst: Inst, seq: list[int], asg: dict[int, int] | list[int], rule: st
         for c in range(C):
             if rule == "exact" and mv[c]:
                 _extend(tr[c], *(_path_k(S, pos[k], P, D, dead, svc, flow) if c == k else _path_push(move[c], pos[c], q[c], v)))
+            if rule == "track" and mv[c]:
+                if c == k:
+                    kn[c] = kn[c][4 - KNOTS:] + _path_k(S, pos[c], P, D, dead, svc, flow)
+                else:
+                    kn[c] = kn[c][2 - KNOTS:] + _path_push(move[c], pos[c], q[c], v)
             if c == k:
                 free[c], lo[c], hi[c], last[c], setby[c] = end, nlo[c], nhi[c], a, i
                 lead[c] = pick + svc
@@ -171,6 +187,69 @@ def decode(inst: Inst, seq: list[int], asg: dict[int, int] | list[int], rule: st
         prevS = S
     plan.makespan = max(free)
     return plan
+
+
+KNOTS = 8
+INF = 1e18
+
+
+def _last_below(h, y, v):
+    """The last time the piecewise-linear h (knots, constant after the last) is below y."""
+    best = -INF
+    for (t0, x0), (t1, x1) in zip(h, h[1:]):
+        if x1 < y:
+            best = max(best, t1)
+        elif x0 < y:
+            best = max(best, t0 + (y - x0) / v)
+    assert h[-1][1] >= y - 1e-9, "a target within safety of the neighbour's final position"
+    return best
+
+
+def _first_above(f, y, v):
+    """The first offset at which the path f (offsets, constant after the last) is above y."""
+    best = INF
+    for (u0, x0), (u1, x1) in zip(f, f[1:] + [f[-1]]):
+        if x0 > y:
+            best = min(best, u0)
+        elif x1 > y:
+            best = min(best, u0 + (y - x0) / v)
+    return best
+
+
+def _track_bounds(inst, kn, k, P, D, q, mv, dead, flow):
+    """track: the bounds on S. For each neighbour pair, the crane nearer k (m) moves towards the
+    other (d), or the pair doesn't move. In m's direction (sign g), m's new path f (offsets
+    from its start) must stay at least safety behind d's trajectory h: g x_m(t) <= g x_d(t) - s.
+    Its start must be later than every start t - u with f(u) > h(t); the latest one is at a
+    knot of f or of h. If d is pushed too, its push starts at max(S, free_d), and from
+    S >= free_d on it moves away at full speed, so the bound is at most free_d. A pushed m
+    starts at max(S, free_m), so it bounds S only if it is later than free_m."""
+    C, v, s, svc = inst.cranes, inst.speed, inst.safety, inst.service
+    out = []
+    for c in range(C):
+        if c != k and mv[c]:          # pushed: the knots it keeps must start no later than S
+            out.append((kn[c][2 - KNOTS][0], "knots", c, kn[c][-1][0] - kn[c][2 - KNOTS][0]))
+    for c in range(C - 1):
+        m, d, g = (c, c + 1, 1.0) if k <= c else (c + 1, c, -1.0)
+        if not mv[m]:
+            continue
+        pm = kn[m][-1][1]
+        if m == k:
+            f = [(0.0, pm), (dead, P), (dead + svc, P), (dead + svc + flow, D)]
+        else:
+            f = [(0.0, pm), (abs(q[m] - pm) / v, q[m])]
+        f = [(u, g * x) for u, x in f]
+        h = list(kn[d])
+        fd = h[-1][0]
+        if mv[d]:
+            h = h + [(fd + abs(q[d] - h[-1][1]) / v, q[d])]
+        h = [(t, g * x - s) for t, x in h]
+        X = max([_last_below(h, y, v) - u for u, y in f] + [t - _first_above(f, y, v) for t, y in h])
+        if mv[d]:
+            X = min(X, fd)
+        if kn[m][-1][0] < X:
+            out.append((X, "track", d, fd - X))
+    return out
 
 
 def _path_k(S, p, P, D, dead, svc, flow):

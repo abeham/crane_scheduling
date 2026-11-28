@@ -1,0 +1,5 @@
+name,cranes,n,opt,floor,decodes
+long_n100_c5_s2_k4,5,4,225.95,226.0,3000
+long_n100_c5_s1_k4,5,4,285.5,285.5,15000
+dock_both_n50_c4_s1_k4,4,4,569.5,649.5,192
+cross_dock_n80_c4_s1_k4,4,4,448.64,448.699,4608

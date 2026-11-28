@@ -1,0 +1,13 @@
+name,n,cranes,status,value,bound,analytic,ub,seconds,workers,check
+long_n100_c5_s2_k4,4,5,OPTIMAL,225.95,225.95,201.0,226.01,1.9,2,ok
+long_n100_c5_s1_k4,4,5,OPTIMAL,285.5,285.5,285.5,285.51,2.3,2,ok
+dock_both_n50_c4_s1_k4,4,4,OPTIMAL,569.5,569.5,569.5,841.01,2.9,2,ok
+cross_dock_n80_c4_s1_k4,4,4,OPTIMAL,448.64,448.64,266.217,448.708795,4.1,2,ok
+dock_both_n50_c4_s1_k6,6,4,OPTIMAL,755.93,755.93,569.5,915.51,5.6,2,ok
+long_n100_c5_s2_k6,6,5,OPTIMAL,350.46,350.46,201.0,350.51,6.8,2,ok
+cross_dock_n80_c4_s1_k6,6,4,OPTIMAL,472.74,472.74,284.867,644.9979519999999,13.9,2,ok
+long_n100_c5_s1_k6,6,5,OPTIMAL,412.46,412.46,285.5,478.01,24.9,2,ok
+dock_both_n50_c4_s1_k8,8,4,OPTIMAL,788.46,788.46,569.5,855.51,16.3,2,ok
+long_n100_c5_s2_k8,8,5,OPTIMAL,350.46,350.46,206.7,375.01,31.9,2,ok
+cross_dock_n80_c4_s1_k8,8,4,OPTIMAL,562.42,562.42,379.12,712.467831,51.0,2,ok
+long_n100_c5_s1_k8,8,5,OPTIMAL,570.4,570.4,454.0,779.01,56.7,2,ok

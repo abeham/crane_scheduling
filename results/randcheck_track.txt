@@ -1,0 +1,4 @@
+track C=2: 1200 decodes, 0 failed; what sets the start, share of 84600 steps: order 5.66 %, own 63.07 %, pred 0.42 %, track 30.85 %
+track C=3: 1080 decodes, 0 failed; what sets the start, share of 82800 steps: knots 0.01 %, order 7.33 %, own 48.35 %, pred 0.23 %, ready 0.66 %, track 43.42 %
+track C=4: 600 decodes, 0 failed; what sets the start, share of 63600 steps: knots 0.00 %, order 10.96 %, own 40.60 %, pred 0.26 %, track 48.18 %
+track C=5: 240 decodes, 0 failed; what sets the start, share of 36000 steps: knots 0.01 %, order 13.77 %, own 35.72 %, pred 0.24 %, track 50.27 %

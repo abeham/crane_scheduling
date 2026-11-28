@@ -87,7 +87,7 @@ def main() -> int:
     ap.add_argument("--seeds", type=int, nargs="+", default=[1])
     ap.add_argument("--family", nargs="*", default=None)
     ap.add_argument("--max-cranes", type=int, default=None, help="only instances with at most this many cranes")
-    ap.add_argument("--decoder", choices=["auto", "strict", "entry", "follow"], default=None, help="crane_run's --decoder (default: its own)")
+    ap.add_argument("--decoder", choices=["auto", "strict", "entry", "follow", "track"], default=None, help="crane_run's --decoder (default: its own)")
     ap.add_argument("--extra", type=Path, nargs="*", default=[], help="further .dat files (family 'extra', no bound)")
     ap.add_argument("--out", type=Path, default=None)
     a = ap.parse_args()

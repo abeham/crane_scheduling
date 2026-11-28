@@ -40,12 +40,10 @@ struct CranePlan {
 
 bool loadCraneData(const std::string& file, CraneData& in, std::string& error);  // data.cpp
 // work > 0: a fixed work budget per thread (reproducible, independent of machine load); seconds is then a cap
-// The decoder's rule for a standing neighbour still in its last move (README "The model"):
-// Strict waits until that move has ended, Entry only until the mover would come within safety
-// of the stretch it swept, Follow only until the neighbour's last straight leg starts. Auto:
-// the most permissive one that fits Solventia's tape (maxFollowCranes(), maxEntryCranes()).
-enum class Decoder { Auto, Strict, Entry, Follow };
+// The decoder's rule for a neighbour still in its last move (README "The model"): Strict
+// waits until that move has ended, Entry only until the mover would come within safety of
+// the stretch it swept, Follow only until the neighbour's last straight leg starts, Track
+// only as long as the mover would actually meet the neighbour's trajectory. Auto is Track.
+enum class Decoder { Auto, Strict, Entry, Follow, Track };
 CranePlan solveCranes(const CraneData& in, double seconds, int threads, long long seed, long long work = 0,
                       Decoder decoder = Decoder::Auto); // model.cpp
-int maxEntryCranes();                                   // model.cpp
-int maxFollowCranes();                                  // model.cpp

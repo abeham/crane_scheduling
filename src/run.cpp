@@ -1,7 +1,7 @@
 // Driver: reads an instance, solves it with Solventia (src/model.cpp), checks the plan
 // independently (src/check.cpp) and writes it.
 //
-//   crane_run <instance.dat> <seconds> [--threads n] [--seed s] [--work units] [--decoder auto|strict|entry|follow] [--out plan.txt]
+//   crane_run <instance.dat> <seconds> [--threads n] [--seed s] [--work units] [--decoder auto|strict|entry|follow|track] [--out plan.txt]
 //
 // Prints `RESULT <makespan> <feasible 0|1> <seconds used>`. Exit code 0 when the plan passes
 // the check, 2 when it doesn't, 1 on bad input.
@@ -17,7 +17,7 @@
 
 int main(int argc, char** argv) {
     if (argc < 3) {
-        std::fprintf(stderr, "usage: crane_run <instance.dat> <seconds> [--threads n] [--seed s] [--work units] [--decoder auto|strict|entry] [--out plan.txt]\n");
+        std::fprintf(stderr, "usage: crane_run <instance.dat> <seconds> [--threads n] [--seed s] [--work units] [--decoder auto|strict|entry|follow|track] [--out plan.txt]\n");
         return 1;
     }
     int threads = 0;
@@ -33,8 +33,9 @@ int main(int argc, char** argv) {
             if (!std::strcmp(argv[i + 1], "strict")) decoder = Decoder::Strict;
             else if (!std::strcmp(argv[i + 1], "entry")) decoder = Decoder::Entry;
             else if (!std::strcmp(argv[i + 1], "follow")) decoder = Decoder::Follow;
+            else if (!std::strcmp(argv[i + 1], "track")) decoder = Decoder::Track;
             else if (!std::strcmp(argv[i + 1], "auto")) decoder = Decoder::Auto;
-            else { std::fprintf(stderr, "--decoder: auto, strict, entry or follow\n"); return 1; }
+            else { std::fprintf(stderr, "--decoder: auto, strict, entry, follow or track\n"); return 1; }
         }
         else { std::fprintf(stderr, "unknown option %s\n", argv[i]); return 1; }
     }

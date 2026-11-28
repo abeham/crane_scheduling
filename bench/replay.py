@@ -2,6 +2,7 @@
 same plan, step by step (start, pick, end, positions, move starts).
 
     python bench/replay.py results/scale/plans/*_entry.plan ...   (the decoder is in the name)
+    python bench/replay.py --rule track results/work2M_track/plans/*.plan   (benchmark plans: <name>_seed<s>.plan)
 """
 from __future__ import annotations
 
@@ -14,10 +15,21 @@ from decode import decode  # noqa: E402
 
 
 def main() -> int:
+    args = sys.argv[1:]
+    fixed = None
+    if args[:1] == ["--rule"]:
+        fixed, args = args[1], args[2:]
+    root = Path(__file__).resolve().parent.parent
     bad = 0
-    for f in map(Path, sys.argv[1:]):
+    for f in map(Path, args):
         name, rule = f.stem.rsplit("_", 1)
-        inst = read_dat(f.parent.parent / "dat" / f"{name}.dat")
+        if fixed:
+            rule = fixed
+            hits = [root / f"{name}.dat", *root.glob(f"instances/*/{name}.dat")]
+            dat = next(h for h in hits if h.exists())
+        else:
+            dat = f.parent.parent / "dat" / f"{name}.dat"
+        inst = read_dat(dat)
         steps = read_plan(f)
         plan = decode(inst, [st[0] for st in steps], {st[0]: st[1] for st in steps}, rule)
         worst = 0.0
@@ -30,7 +42,7 @@ def main() -> int:
         bad += not ok
         if not ok:
             print(f"{f.name}: differs by {worst:.3g}")
-    print(f"{len(sys.argv) - 1} plans replayed, {bad} differ")
+    print(f"{len(args)} plans replayed, {bad} differ")
     return 1 if bad else 0
 
 
