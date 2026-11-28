@@ -62,7 +62,7 @@
         <label class="base-only">decoder <select name="decoder">
           <option>auto</option><option>strict</option><option>entry</option><option>follow</option><option>track</option></select></label>
         <label title="Fixed work per thread (--work): one reproducible solve without live plans">work <input name="work" type="number" min="0" step="1000" placeholder="—"></label>
-        <label title="Share of the service time spent at the pickup; the rest is spent at the dropoff (1: all at the pickup; 0.5: half at each end). Below 1 the base model needs the track decoder.">pickup share <input name="pickup_share" type="number" min="0" max="1" step="0.1" value="1"></label>
+        <label title="Share of the service time spent at the pickup; the rest is spent at the dropoff (1: all at the pickup; 0.5: half at each end). Below 1 the base model needs the track decoder.">pickup share <input name="pickup_share" type="number" min="0" max="1" step="0.1" value="0.5"></label>
       </form>
       <div class="solve-buttons">
         <button id="run-btn" class="btn primary" title="Run (Ctrl+Enter)">▶ Run</button>
