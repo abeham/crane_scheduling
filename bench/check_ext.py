@@ -13,13 +13,15 @@ with a tolerance of 1e-6 scaled by magnitude (`tt` in time, `tx` in position):
 
   1. trajectories start at InitPos at 0, times never decrease, no jumps, every crane stays in its
      range (exact at the breakpoints), and every segment's speed is within the strictest limit of
-     the states it overlaps (loaded with a from pick + service to drop: v_loaded(a), else
-     speed.empty). A segment may straddle pick + service or drop; it is not split, as its slope
+     the states it overlaps (loaded with a from pick + r service to drop - (1 - r) service, r
+     the pickup share: v_loaded(a), else speed.empty). A segment may straddle those times; it is
+     not split, as its slope
      is constant and the strictest limit applies to all of it;
   2. safety between neighbours at the union of both trajectories' breakpoints (exact: the gap is
      linear between them);
-  3. every activity once on an allowed crane; it stands at P through the service, reaches D at
-     drop; without push_loaded the loaded leg is the straight line at full loaded speed; the
+  3. every activity once on an allowed crane; it stands at P through its pickup service and at
+     D through its dropoff service (pickup_share r: r service at P, the rest at D up to drop);
+     without push_loaded the loaded leg is the straight line at full loaded speed; the
      excess under load within max_excess_loaded; ready times, precedences, due dates;
   4. a crane's activities ([pick, drop]), changes and pauses don't overlap; it stands still at
      the change or pause position throughout;
@@ -141,6 +143,7 @@ class Opts:
     st_copies: list[int] = field(default_factory=list)
     pauses: list[dict] = field(default_factory=list)      # crane, pos, duration, earliest, latest_end
     zones: list[dict] = field(default_factory=list)       # lo, hi, from, to
+    pickup_share: float = 1.0                             # share of the service at the pickup
 
 
 def _num(x, what: str, lo: float | None = None, strict: bool = False) -> float:
@@ -174,7 +177,7 @@ def _dict(x, what: str, keys: set[str]) -> dict:
 
 def parse_options(inst: Inst, raw: dict) -> Opts:
     n, C = inst.n, inst.cranes
-    raw = _dict(raw, "options", {"speed", "push_loaded", "max_excess_loaded", "tools", "pauses", "zones"})
+    raw = _dict(raw, "options", {"pickup_share", "speed", "push_loaded", "max_excess_loaded", "tools", "pauses", "zones"})
 
     # C. Speeds
     sp = _dict(raw.get("speed", {}), "speed", {"empty", "loaded", "loaded_by_activity"})
@@ -187,6 +190,9 @@ def parse_options(inst: Inst, raw: dict) -> Opts:
     if vl > ve or any(x > ve for x in vls):
         raise ValueError("a loaded speed is above the empty speed")
     o = Opts(ve, vls)
+    o.pickup_share = _num(raw.get("pickup_share", 1.0), "pickup_share", 0)
+    if o.pickup_share > 1:
+        raise ValueError("pickup_share: at most 1")
 
     # A, B
     pl = raw.get("push_loaded", False)
@@ -333,7 +339,9 @@ def check(inst: Inst, opts: dict, plan: Plan) -> tuple[list[str], float, float]:
             err.append(f"[act] activity {a} not done")
 
     # Speeds: the strictest limit of every state the segment overlaps for a positive time.
-    loaded = [[(p + inst.service, d, o.v_loaded[a]) for a, (k, p, d) in act.items() if k == c] for c in range(C)]
+    r = o.pickup_share
+    loaded = [[(p + r * inst.service, d - (1 - r) * inst.service, o.v_loaded[a]) for a, (k, p, d) in act.items() if k == c]
+              for c in range(C)]
     for c in range(C):
         for (t0, x0), (t1, x1) in zip(tr[c], tr[c][1:]):
             if t1 < t0 - tt(t0):
@@ -363,24 +371,27 @@ def check(inst: Inst, opts: dict, plan: Plan) -> tuple[list[str], float, float]:
     # ---- 3. activities
     for a, (k, p, d) in sorted(act.items()):
         P, D, vl = inst.pickup[a], inst.dropoff[a], o.v_loaded[a]
-        e0 = p + inst.service
+        e0 = p + r * inst.service              # the pickup service ends, the load leaves P
+        e1 = d - (1 - r) * inst.service        # the load reaches D, the dropoff service starts
         if k not in allowed[a]:
             err.append(f"[act] activity {a} on crane {k}, not allowed")
-        if d < e0 - tt(e0):
-            err.append(f"[act] activity {a}: drop {d:.10g} before the end of its service {e0:.10g}")
+        if e1 < e0 - tt(e0):
+            err.append(f"[act] activity {a}: drop {d:.10g} before the end of its service {p + inst.service:.10g}")
             continue
         if not still(k, p, e0, P):
             err.append(f"[service] activity {a}: crane {k} not at the pickup {P:.10g} throughout [{p:.10g}, {e0:.10g}]")
-        if not near(k, d, D):
+        if r < 1 and not still(k, e1, d, D):
+            err.append(f"[service] activity {a}: crane {k} not at the dropoff {D:.10g} throughout [{e1:.10g}, {d:.10g}]")
+        elif not near(k, d, D):
             err.append(f"[loaded] activity {a}: crane {k} at {at(tr[k], d):.10g}, not at the dropoff {D:.10g}, at drop {d:.10g}")
         if not o.push_loaded:
             want = e0 + abs(D - P) / vl
-            if abs(d - want) > tt(want):
-                err.append(f"[loaded] activity {a}: drop {d:.10g}, not {want:.10g} (straight at full loaded speed)")
-            elif any(not near(k, t, P + (D - P) * (t - e0) / (d - e0)) for t in inside(tr[k], e0, d)):
+            if abs(e1 - want) > tt(want):
+                err.append(f"[loaded] activity {a}: drop {d:.10g}, not {want + (1 - r) * inst.service:.10g} (straight at full loaded speed)")
+            elif e1 > e0 and any(not near(k, t, P + (D - P) * (t - e0) / (e1 - e0)) for t in inside(tr[k], e0, e1)):
                 err.append(f"[loaded] activity {a}: crane {k} leaves the straight loaded move")
         if o.max_excess is not None:
-            ex = (d - e0) - abs(D - P) / vl
+            ex = (e1 - e0) - abs(D - P) / vl
             if ex > o.max_excess + tt(d):
                 err.append(f"[excess] activity {a}: excess under load {ex:.10g} > {o.max_excess:.10g}")
         if p < inst.ready[a] - tt(p):

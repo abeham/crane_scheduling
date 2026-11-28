@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from cranedat import read_dat, read_plan  # noqa: E402
+from cranedat import plan_share, read_dat, read_plan  # noqa: E402
 from decode import decode  # noqa: E402
 
 
@@ -30,6 +30,7 @@ def main() -> int:
         else:
             dat = f.parent.parent / "dat" / f"{name}.dat"
         inst = read_dat(dat)
+        inst.pick_share = plan_share(f)
         steps = read_plan(f)
         plan = decode(inst, [st[0] for st in steps], {st[0]: st[1] for st in steps}, rule)
         worst = 0.0

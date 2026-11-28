@@ -15,6 +15,7 @@ The problem: `C` cranes on a rail can't pass each other and must keep `SafetyDis
 | [bench/run_bench.py](bench/run_bench.py) | runs the model on the benchmark and writes `results/<tag>/` |
 | [bench/](bench/) (other scripts) | lower bounds, the CP-SAT models, the gap table, the comparison with proven optima ([How far from optimal?](#how-far-from-optimal)) and the decoder analysis ([Where the entry decoder loses](#where-the-entry-decoder-loses)) |
 | [results/](results/) | results of the runs reported below |
+| [ui/](ui/), [docs/ui-design.md](docs/ui-design.md) | the demo dashboard: a local server and page that load an instance, run the solver and draw the plan ([Demo UI](#demo-ui)) |
 | [docs/extended-model.md](docs/extended-model.md) | the extended model's options A–F, plan format and checker: the specification |
 | [src/model_ext.cpp](src/model_ext.cpp), [src/options.cpp](src/options.cpp), [src/run_ext.cpp](src/run_ext.cpp) | the extended model, its options reader and its driver `crane_run_ext` |
 | [bench/check_ext.py](bench/check_ext.py), [bench/decode_ext.py](bench/decode_ext.py), [bench/replay_ext.py](bench/replay_ext.py), [bench/randcheck_ext.py](bench/randcheck_ext.py) | its independent checker (with tests), the decoder in Python, the replay and the random check |
@@ -33,7 +34,7 @@ build\Release\crane_run.exe crane_scheduling_best4.dat 60 --threads 8 --seed 1 -
 
 The model needs `main` at `4386268` or later: a scan lambda of any size, up to 1 024 state parts, and `Int()`. No library tag has these yet; `lib-0.1.0` and `lib-0.2.0` still stop at 256 registers and 32 parts and no longer build this model. On `main` the strict, entry and follow decoders give the same plans as on `lib-0.1.0` (best4 seed 1: 5916.771, 5412.795 and 4660.988; dock_both_n50_c4_s1 and long_n100_c5_s1 with strict: 9532.0 and 7199.5), so the earlier results below still stand.
 
-`crane_run <instance> <seconds> [--threads n] [--seed s] [--work units] [--decoder auto|strict|entry|follow|track] [--out plan.txt]` prints the plan's check and a last line `RESULT <makespan> <feasible 0|1> <seconds>`. Exit code 0 means the plan passed the independent check, 2 means it failed, 1 means bad input. `--work` sets a fixed work budget per thread (Solventia's `Hints::work`). The run is then reproducible for a given seed and thread count, and independent of machine load; `<seconds>` becomes a cap. `--decoder` chooses the decoder's rule for a neighbour that is still moving ([The model](#the-model)). The default, `auto`, is `track` with every crane count. Every decoder works with 1 to 5 cranes. The plan file has one line per step:
+`crane_run <instance> <seconds> [--threads n] [--seed s] [--work units] [--decoder auto|strict|entry|follow|track] [--out plan.txt] [--slice s] [--stop-file f] [--pickup-share r]` prints the plan's check and a last line `RESULT <makespan> <feasible 0|1> <seconds>`. Exit code 0 means the plan passed the independent check, 2 means it failed, 1 means bad input. `--work` sets a fixed work budget per thread (Solventia's `Hints::work`). The run is then reproducible for a given seed and thread count, and independent of machine load; `<seconds>` becomes a cap. `--slice s` solves in slices of s seconds, each from the previous slice's plan, writes the plan after each, and stops early once the file `--stop-file` exists (for the [Demo UI](#demo-ui)). `--decoder` chooses the decoder's rule for a neighbour that is still moving ([The model](#the-model)). The default, `auto`, is `track` with every crane count. Every decoder works with 1 to 5 cranes. The plan file has one line per step:
 
 - the activity and the crane;
 - the start, pick and end times;
@@ -92,6 +93,13 @@ On top of that come the step's start, pick and end times, which gives 5 C + 3 pa
    - On the 26 routings of [Where the entry decoder loses](#where-the-entry-decoder-loses) it gives the same makespans as the *exact* rule, which searches the whole history in continuous time. So the state no longer loses anything.
 3. The pick is S plus the deadhead; the end adds the service and the loaded travel.
 
+**Service at both ends** (`--pickup-share r`, default 1). The service time is the time to pick a load up and to set it down. With r = 1 the crane spends all of it at the pickup and leaves the dropoff on arrival. With r < 1 it spends r of it at the pickup and the rest at the dropoff, standing there until the activity's end: r = 0.5 is half at each end. The pick and the end keep their meaning (the end is still the pick plus the service and the loaded travel), so ready times, precedences and due dates are unchanged; what changes is where the crane stands meanwhile, and so how it interferes with its neighbours.
+- **Only the track decoder** supports r < 1 (the others refuse it). Its path for k gets one more breakpoint, the arrival at the dropoff, so it keeps 9 instead of 8 (a separate instantiation of the scan, rule 4; with 8, the bound that keeps the breakpoints from overflowing set 1.1–1.3 % of the starts in random plans at r = 0.5, with 9 under 0.01 %). With r = 1 the lambda is exactly the one before.
+- **The plan file** records the share in its first line (`# makespan … feasible 1 pickup_share 0.5`), which bench/replay.py and the UI read. The extended model takes it from the options file (`"pickup_share": 0.5`, [docs/extended-model.md](docs/extended-model.md)).
+- **Checks:** src/check.cpp and bench/trajcheck.py check that the crane stands at the pickup through its share and at the dropoff through the rest. At r = 0.5, crane_run's plans on 2–5 cranes pass, bench/decode.py replays them exactly, and 1 560 random decodes pass trajcheck ([results/randcheck_track_split05.txt](results/randcheck_track_split05.txt)); a plan decoded at 0.5 fails the check at 1. The extended model: the 17 instances of seed 1 (with all their options) and 100 random decodes at 2–5 cranes pass bench/check_ext.py, the C++ plans replay exactly in Python, and the checker's tests have a case each way.
+- **The CP-SAT model and the proven optima** (bench/cpsat.py) are for r = 1 only. The lower bounds hold for any r, since the work per activity is the same.
+- **Effect** (100 000 moves, 2 threads, seed 1, against r = 1): best4 4709.7 against 4595.1, uniform_n50_c3_s1 3190.3 against 3338.3, dock_both_n50_c4_s1 4379.5 against 4496.0, long_n100_c5_s1 5229.0 against 5117.5. Standing at the dropoff blocks the neighbour there, but leaving the pickup earlier frees the stretch the next pickup needs, so it can go either way.
+
 *Why this is all the history the decoder needs* (strict, entry and follow; track keeps the trajectories themselves). S never decreases along the sequence, and every crane finishes a move before it starts the next. So at S only a crane's last move can still be under way, and until the crane is free it stays inside its last swept stretch. Cranes keep their order, so a moving crane can only meet its neighbour; a crane further away is shielded by that neighbour.
 
 **Ranges.** The push targets depend only on the crane, pickup and dropoff. So whether every crane stays within `[MinPos_c, MaxPos_c]` is known per activity and crane in advance. The crane domain of each activity is exactly the cranes for which it does, which is an interval. Nothing is penalised.
@@ -100,7 +108,7 @@ On top of that come the step's start, pick and end times, which gives 5 C + 3 pa
 
 **Independent check** ([src/check.cpp](src/check.cpp)). It turns the plan into piecewise-linear trajectories:
 
-- the assigned crane goes to the pickup at speed, serves there, then goes to the dropoff;
+- the assigned crane goes to the pickup at speed, serves there, then goes to the dropoff (and with `--pickup-share` below 1 serves the rest there);
 - a pushed crane moves at speed from its move start, which is the step's start or later.
 
 It checks that no crane's moves overlap in time, and the ready times, predecessors and due dates. It also checks the safety distance and the ranges at every breakpoint of every trajectory, which is exact for piecewise-linear motion. It doesn't reuse the decoder's rules.
@@ -119,7 +127,7 @@ It checks that no crane's moves overlap in time, and the ready times, predecesso
 
 ### Findings for Solventia development
 
-This repository is a production-model user of Solventia: it tests the engine on a real industrial problem. What the model ran into with `lib-0.1.0` and on `main`, and what `main` has changed since. Items 6–8 are open on `1f90646`:
+This repository is a production-model user of Solventia: it tests the engine on a real industrial problem. What the model ran into with `lib-0.1.0` and on `main`, and what `main` has changed since. Items 6–9 are open on `1f90646`:
 
 1. **Resolved on `main` (`4386268`): the lambda tape of 256 registers was too small for this problem.**
    - **The limit was** `prototypes/engine/include/solventia/ops/core.hpp:125` in `lib-0.1.0` (and still in `lib-0.2.0`): `prototype: lambda too large for the tape`.
@@ -155,6 +163,25 @@ This repository is a production-model user of Solventia: it tests the engine on 
    - **To reproduce:** build this repository against `1f90646`, then run `build\Release\crane_run_ext.exe instances\industrial\industrial_n30_c2_all_s1.dat 30 --threads 1 --seed 1 --work 10`. It doesn't return; with the memo it prints `RESULT` in under a second.
 7. **The search with several threads depends on how the lambda is written,** not just on what it computes. The extended model with every option off computes exactly the base track rule, and with 1 thread it gives the same plans. With 2 threads it gives the same plans on best4, dock_both_n50_c4_s1 and long_n100_c5_s1, but not on uniform_n50_c3_s1 (3338.3 against 3370.8), on every repetition. So something in the threaded search reads the tape's shape (its length, or the order of its operations), not only its values.
 8. **Configuration of a lambda goes through a global.** A scan lambda may capture nothing (a static_assert), so the extended model's options, which decide what the lambda traces, are in a global `Cfg` read during tracing. That is safe here because tracing happens once, before the search, but it rules out two models with different options in one process at the same time. And the number of state parts must be a compile-time constant (the template spelling), so the extended model carries parts for 8 zones and 4 tool types whether an instance has them or not.
+9. **A solve can't be stopped from outside, and its incumbent can't be read while it runs.** `Model::solve(limit, hints)` returns only at the limit or the work budget, and `SOLVENTIA_LOG=1` prints each improvement's value but not the plan. The demo UI ([ui/](ui/)) needs both: a Stop button that keeps the best plan, and the plan drawn while it improves. So the drivers solve in slices (`--slice s`), each warm-started from the previous slice's plan (`Hints::start`), and check a stop file between slices. The restarts lose the search's state: on uniform_n100_c3_s1, 20 s with 2 threads gave 6018.7 in one solve and 6045.8–6259.1 in slices of 2, 5 and 10 s (best4: 4575.3 every way; timed runs, one each). A stop token (`std::stop_token` in `Hints`) and an incumbent callback, or a polled `Solution` snapshot, would remove the slicing.
+
+## Demo UI
+
+A local dashboard: load an instance, show a stored plan or run the solver, and watch the plan and its makespan improve. [docs/ui-design.md](docs/ui-design.md) is its design.
+
+```powershell
+python ui/server.py
+```
+
+Then open http://localhost:8765. It needs Python 3.10 or later and the built `crane_run` and `crane_run_ext`; nothing is installed and the page makes no outside requests.
+
+- **Space-time diagram:** time to the right, rail position up, one line per crane. Empty moves, service, loaded moves, holds, pushes, tool changes and pauses each have their own mark; zones, pause windows and tool stations are drawn when the plan used the options. Wheel to zoom the time axis, drag to pan, double-click or `R` to fit; the minimap below shows where you are. `?` lists the keys.
+- **Per-crane lanes** under the diagram, as a Gantt chart of the same time axis.
+- **Job list:** ready time, pick, end, due date and slack per job; sort, filter (`17`, `12-20`, `c1`, `late`, `tight`, `pred:9`). A click selects the job and moves the diagram to it, and a click in the diagram selects the row. A selected job shows its ready and due marks and arrows to its predecessors and successors.
+- **KPIs:** makespan, the gap to the instance's lower bound (the trivial bound where no better one is known, and labelled so), feasibility, time per crane by activity, loaded share of travel, slack, pushes, delay and the options' counts.
+- **Solve:** model (base or extended), seconds, threads, seed, decoder, a fixed work budget, and the pickup share of the service (1: all at the pickup; 0.5: half at each end). Run starts the solver; the quality curve shows the best makespan over time, and the diagram switches to each new best plan. Stop ends the run at the end of the current slice and keeps the best plan.
+
+How runs work: the drivers solve in slices of 5 s (`--slice`), each started from the previous slice's plan, and write the plan after each; the server streams the engine's improvement log (`SOLVENTIA_LOG=1`) and each plan as server-sent events. The engine has no stop or incumbent callback ([finding 9](#findings-for-solventia-development)), so a stop takes effect at the slice's end, and a run with a work budget is one solve whose plan comes at the end. Extended-model instances with zones and push_loaded don't get past start-up on the pinned engine ([finding 6](#findings-for-solventia-development)): Stop kills them. To run them, start the server with a crane_run_ext built against a fixed engine: `python ui/server.py --exe-ext <path>`.
 
 ## The extended model
 

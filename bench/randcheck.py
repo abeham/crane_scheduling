@@ -42,11 +42,13 @@ def main() -> int:
     ap.add_argument("--n", type=int, default=200)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--prefix", type=int, default=0)
+    ap.add_argument("--pickup-share", type=float, default=1.0, help="the share of the service at the pickup")
     a = ap.parse_args()
     rng = random.Random(a.seed)
     runs, bad, steps, why = Counter(), Counter(), Counter(), Counter()
     for f in a.files:
         inst = read_dat(f)
+        inst.pick_share = a.pickup_share
         for _ in range(a.n):
             seq = random_order(inst, rng)
             if a.prefix:      # a prefix of a topological order keeps every kept activity's predecessors

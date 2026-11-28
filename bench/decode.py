@@ -77,6 +77,9 @@ def _targets(inst: Inst, k: int, P: float, D: float, pos: list[float]):
 
 def decode(inst: Inst, seq: list[int], asg: dict[int, int] | list[int], rule: str) -> Plan:
     C, s, v, svc = inst.cranes, inst.safety, inst.speed, inst.service
+    r = inst.pick_share                # the share of the service at the pickup (src/model.cpp Sp)
+    if r < 1 and rule not in ("track", "exact"):
+        raise ValueError("a service split between pickup and dropoff needs the track or exact rule")
     pos = list(inst.init)
     free = [0.0] * C
     lo, hi = list(inst.init), list(inst.init)
@@ -85,7 +88,8 @@ def decode(inst: Inst, seq: list[int], asg: dict[int, int] | list[int], rule: st
     setby = [-1] * C                  # the step that set free_c
     end_of: dict[int, float] = {}
     tr = [[(0.0, x)] for x in inst.init]   # exact: every crane's trajectory
-    kn = [[(0.0, x)] * KNOTS for x in inst.init]   # track: each crane's last KNOTS breakpoints
+    K = KNOTS + (1 if r < 1 else 0)   # as src/model.cpp rule 4: one more with the split service
+    kn = [[(0.0, x)] * K for x in inst.init]   # track: each crane's last K breakpoints
     prevS = 0.0
     plan = Plan()
     for i, a in enumerate(seq):
@@ -159,12 +163,13 @@ def decode(inst: Inst, seq: list[int], asg: dict[int, int] | list[int], rule: st
         # state update
         for c in range(C):
             if rule == "exact" and mv[c]:
-                _extend(tr[c], *(_path_k(S, pos[k], P, D, dead, svc, flow) if c == k else _path_push(move[c], pos[c], q[c], v)))
+                _extend(tr[c], *(_path_k(S, pos[k], P, D, dead, svc, flow, r) if c == k else _path_push(move[c], pos[c], q[c], v)))
             if rule == "track" and mv[c]:
                 if c == k:
-                    kn[c] = kn[c][4 - KNOTS:] + _path_k(S, pos[c], P, D, dead, svc, flow)
+                    path = _path_k(S, pos[c], P, D, dead, svc, flow, r)
+                    kn[c] = kn[c][len(path) - len(kn[c]):] + path
                 else:
-                    kn[c] = kn[c][2 - KNOTS:] + _path_push(move[c], pos[c], q[c], v)
+                    kn[c] = kn[c][2 - len(kn[c]):] + _path_push(move[c], pos[c], q[c], v)
             if c == k:
                 free[c], lo[c], hi[c], last[c], setby[c] = end, nlo[c], nhi[c], a, i
                 lead[c] = pick + svc
@@ -228,14 +233,15 @@ def _track_bounds(inst, kn, k, P, D, q, mv, dead, flow):
     out = []
     for c in range(C):
         if c != k and mv[c]:          # pushed: the knots it keeps must start no later than S
-            out.append((kn[c][2 - KNOTS][0], "knots", c, kn[c][-1][0] - kn[c][2 - KNOTS][0]))
+            out.append((kn[c][2 - len(kn[c])][0], "knots", c, kn[c][-1][0] - kn[c][2 - len(kn[c])][0]))
     for c in range(C - 1):
         m, d, g = (c, c + 1, 1.0) if k <= c else (c + 1, c, -1.0)
         if not mv[m]:
             continue
         pm = kn[m][-1][1]
-        if m == k:
-            f = [(0.0, pm), (dead, P), (dead + svc, P), (dead + svc + flow, D)]
+        if m == k:     # standing at D after the last knot (the dropoff service) is implied
+            up = inst.pick_share * svc if inst.pick_share < 1 else svc
+            f = [(0.0, pm), (dead, P), (dead + up, P), (dead + up + flow, D)]
         else:
             f = [(0.0, pm), (abs(q[m] - pm) / v, q[m])]
         f = [(u, g * x) for u, x in f]
@@ -252,7 +258,12 @@ def _track_bounds(inst, kn, k, P, D, q, mv, dead, flow):
     return out
 
 
-def _path_k(S, p, P, D, dead, svc, flow):
+def _path_k(S, p, P, D, dead, svc, flow, r=1.0):
+    """k's path: to P, the pickup service (r of the service), the loaded move, and (r < 1) the
+    rest of the service standing at D."""
+    if r < 1:
+        up = r * svc
+        return [(S, p), (S + dead, P), (S + dead + up, P), (S + dead + up + flow, D), (S + dead + svc + flow, D)]
     return [(S, p), (S + dead, P), (S + dead + svc, P), (S + dead + svc + flow, D)]
 
 
@@ -284,7 +295,7 @@ def _safe(inst, tr, S, k, P, D, q, mv, free, dead, flow) -> bool:
     for c in range(C):
         T = list(tr[c])
         if mv[c]:
-            pts = _path_k(S, T[-1][1], P, D, dead, svc, flow) if c == k else _path_push(max(S, free[c]), T[-1][1], q[c], v)
+            pts = _path_k(S, T[-1][1], P, D, dead, svc, flow, inst.pick_share) if c == k else _path_push(max(S, free[c]), T[-1][1], q[c], v)
             _extend(T, *pts)
         new.append(T)
     times = sorted({t for T in new for t, _ in T if t >= S - EPS})
@@ -325,7 +336,7 @@ def plan_rows(inst: Inst, plan: Plan):
         P, D = inst.pickup[st.a], inst.dropoff[st.a]
         for c in range(C):
             if c == st.k:
-                _extend(tr[c], *_path_k(st.S, pos[c], P, D, st.pick - st.S, svc, abs(D - P) / v))
+                _extend(tr[c], *_path_k(st.S, pos[c], P, D, st.pick - st.S, svc, abs(D - P) / v, inst.pick_share))
             elif st.pos[c] != pos[c]:
                 _extend(tr[c], *_path_push(st.move[c], pos[c], st.pos[c], v))
             pos[c] = st.pos[c]

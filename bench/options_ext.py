@@ -8,6 +8,7 @@ instance; a broken file raises ValueError with the offending key in the message.
 
 Filled form (every key present):
 
+    pickup_share       float in [0, 1] (the share of the service at the pickup; default 1)
     speed              {"empty": float, "loaded": float, "loaded_by_activity": [float] * N}
     push_loaded        bool
     max_excess_loaded  float | None
@@ -27,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cranedat import Inst, read_dat  # noqa: E402
 
 SUFFIX = ".options.json"
-TOP_KEYS = {"speed", "push_loaded", "max_excess_loaded", "tools", "pauses", "zones"}
+TOP_KEYS = {"pickup_share", "speed", "push_loaded", "max_excess_loaded", "tools", "pauses", "zones"}
 SPEED_KEYS = {"empty", "loaded", "loaded_by_activity"}
 TOOL_KEYS = {"types", "required", "initial", "change_time", "mode", "per_crane", "stations"}
 STATION_KEYS = {"type", "pos", "copies"}
@@ -151,6 +152,10 @@ def _fill(raw, inst: Inst) -> dict:
     else:
         by = [loaded] * N
     out["speed"] = {"empty": empty, "loaded": loaded, "loaded_by_activity": by}
+
+    out["pickup_share"] = _num(raw.get("pickup_share", 1.0), "pickup_share", lo=0)
+    if out["pickup_share"] > 1:
+        raise ValueError("pickup_share: at most 1")
 
     # A, B
     push = raw.get("push_loaded", False)

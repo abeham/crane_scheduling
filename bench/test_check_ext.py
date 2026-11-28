@@ -121,6 +121,34 @@ def base_safety():
     ok(BASE, {}, "makespan 62", T0, T1 + " 62 40", A0, A1)  # down to exactly 10 apart
 
 
+# ---- the pickup share of the service: BASE's service is 2, half at each end with 0.5
+T0S = "traj 0 0 10 10 20 11 20 21 30"     # at 20 over [10, 11], to 30 by 21, there over [21, 22]
+T1S = "traj 1 0 90 20 70 21 70 31 60"
+SPLIT = {"pickup_share": 0.5}
+
+
+@test
+def split_valid():
+    ok(BASE, SPLIT, M, T0S, T1S, A0, A1, ms=32, plain=32)
+
+
+@test
+def split_negative():
+    # a plan with the whole service at the pickup is not one with half of it at the dropoff ...
+    bad(BASE, SPLIT, "[service]", *PLAN, only=False)
+    # ... and the reverse
+    bad(BASE, {}, "[service]", M, T0S, T1S, A0, A1, only=False)
+    # leaving the dropoff before the drop
+    bad(BASE, SPLIT, "[service]", M, "traj 0 0 10 10 20 11 20 21 30 22 29", T1S, A0, A1, only=False)
+
+
+@test
+def split_options():
+    bad_opts(BASE, {"pickup_share": 1.5})
+    bad_opts(BASE, {"pickup_share": -0.1})
+    ok(BASE, {"pickup_share": 1}, *PLAN)
+
+
 @test
 def base_speed():
     bad(BASE, {}, "[speed]", M, "traj 0 0 10 5 20 12 20 22 30", T1, A0, A1)       # 10 in 5 s

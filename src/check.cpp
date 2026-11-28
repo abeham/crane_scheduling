@@ -77,9 +77,13 @@ CheckResult checkPlan(const CraneData& in, const CranePlan& plan) {
         if (st.pick < arrive - eps) fail("activity " + std::to_string(a) + ": pick at " + std::to_string(st.pick) + " before the crane can be there (" + std::to_string(arrive) + ")");
         const double pick = std::max(st.pick, arrive);
         if (pick > T.back().t) T.push_back({pick, P});
-        T.push_back({pick + in.service, P});
+        // the pickup service, the loaded move, the dropoff service (pickShare: the share at P)
+        const double up = pick + in.pickShare * in.service;
+        T.push_back({up, P});
         const double end = pick + in.service + std::fabs(D - P) / in.speed;
-        if (D != P) T.push_back({end, D});
+        const double down = up + std::fabs(D - P) / in.speed;
+        if (D != P) T.push_back({in.pickShare < 1 ? down : end, D});
+        if (in.pickShare < 1 && end > T.back().t) T.push_back({end, D});
         if (std::fabs(end - st.end) > 1e-4) fail("activity " + std::to_string(a) + ": end " + std::to_string(st.end) + " but the move ends at " + std::to_string(end));
         pickOf[static_cast<size_t>(a)] = pick;
         endOf[static_cast<size_t>(a)] = end;

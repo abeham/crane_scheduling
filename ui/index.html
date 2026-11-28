@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crane Schedule Demo</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="header">
+  <span class="brand">Crane demo</span>
+  <label class="hfield">Instance
+    <select id="inst-select" title="Instance"></select>
+  </label>
+  <span id="inst-badge" class="badge"></span>
+  <label class="hfield">Plan
+    <select id="plan-select" title="Plan source"></select>
+  </label>
+  <span id="live-badge" class="live-badge" hidden></span>
+  <span class="spacer"></span>
+  <div class="menu-wrap">
+    <button id="layers-btn" class="btn" aria-haspopup="true" title="Layers">Layers ▾</button>
+    <div id="layers-menu" class="popover menu" hidden>
+      <label><input type="checkbox" data-layer="S"> Safety corridor and contacts <kbd>S</kbd></label>
+      <label><input type="checkbox" data-layer="J"> All job marks (ready, due) <kbd>J</kbd></label>
+      <label><input type="checkbox" data-layer="L"> Crane line labels <kbd>L</kbd></label>
+      <label><input type="checkbox" data-layer="labels"> Job numbers on loaded moves</label>
+      <label><input type="checkbox" data-layer="ghost"> Options not applied to this plan</label>
+      <label><input type="checkbox" data-layer="hms"> Time as h:mm:ss <kbd>T</kbd></label>
+    </div>
+  </div>
+  <button id="theme-btn" class="btn" title="Theme: auto / light / dark">◐ auto</button>
+  <button id="panel-btn" class="btn" title="Show / hide the solve and jobs column (])">▥</button>
+  <button id="help-btn" class="btn" title="Keyboard shortcuts (?)">?</button>
+</header>
+
+<section id="kpis" aria-label="Key figures"></section>
+
+<main id="main">
+  <section id="left">
+    <div id="diagram-wrap" class="canvas-wrap">
+      <canvas id="diagram-base"></canvas>
+      <canvas id="diagram-overlay"></canvas>
+      <div id="tooltip" class="tooltip" hidden></div>
+      <div id="diagram-empty" class="empty-note" hidden></div>
+      <div id="legend" class="legend"></div>
+    </div>
+    <div id="lanes-wrap" class="canvas-wrap"><canvas id="lanes"></canvas></div>
+    <div id="minimap-wrap" class="canvas-wrap"><canvas id="minimap"></canvas></div>
+    <div id="inspector" class="inspector">Click a job, a crane line or a row to select it.</div>
+  </section>
+
+  <aside id="right">
+    <section id="solve" class="panel">
+      <div class="panel-title">Solve <span id="run-chip" class="chip" data-state="idle">idle</span></div>
+      <form id="solve-form" autocomplete="off">
+        <label>model <select name="model"><option value="base">base</option><option value="ext">ext</option></select></label>
+        <label class="ext-only" title="Run the extended model with --options -"><input type="checkbox" name="options_off"> options off</label>
+        <label>seconds <input name="seconds" type="number" min="1" max="3600" step="1" value="30"></label>
+        <label>threads <input name="threads" type="number" min="1" max="64" step="1" value="4"></label>
+        <label>seed <input name="seed" type="number" min="0" step="1" value="1"><button type="button" id="seed-rand" class="btn tiny" title="Random seed">⚄</button></label>
+        <label class="base-only">decoder <select name="decoder">
+          <option>auto</option><option>strict</option><option>entry</option><option>follow</option><option>track</option></select></label>
+        <label title="Fixed work per thread (--work): one reproducible solve without live plans">work <input name="work" type="number" min="0" step="1000" placeholder="—"></label>
+        <label title="Share of the service time spent at the pickup; the rest is spent at the dropoff (1: all at the pickup; 0.5: half at each end). Below 1 the base model needs the track decoder.">pickup share <input name="pickup_share" type="number" min="0" max="1" step="0.1" value="1"></label>
+      </form>
+      <div class="solve-buttons">
+        <button id="run-btn" class="btn primary" title="Run (Ctrl+Enter)">▶ Run</button>
+        <button id="stop-btn" class="btn" title="Stop (Ctrl+.)" disabled>■ Stop</button>
+        <button id="freeze-btn" class="btn" title="Freeze live plan updates (Space)" aria-pressed="false">❚❚ Freeze</button>
+        <span id="run-info" class="run-info"></span>
+      </div>
+      <div id="run-msg" class="run-msg"></div>
+      <div class="canvas-wrap progress-wrap"><canvas id="progress"></canvas><div id="ptip" class="tooltip" hidden></div></div>
+      <div class="progress-opts">
+        <label><input type="checkbox" id="p-logx"> log time</label>
+        <label><input type="checkbox" id="p-lb"> include LB</label>
+        <label><input type="checkbox" id="p-overlay" checked> earlier runs</label>
+      </div>
+      <table id="run-history" class="history"></table>
+    </section>
+
+    <section id="jobs" class="panel">
+      <div class="panel-title">Jobs <span id="job-count" class="muted"></span>
+        <span class="spacer"></span>
+        <div class="menu-wrap">
+          <button id="cols-btn" class="btn tiny" title="Columns">Columns ▾</button>
+          <div id="cols-menu" class="popover menu right" hidden></div>
+        </div>
+      </div>
+      <div class="job-filters">
+        <input id="job-filter" type="search" placeholder="filter: 17, 12-20, c1, late, tight, pred:9" title="Filter (/)">
+        <span id="crane-chips" class="chips"></span>
+      </div>
+      <div class="job-filters">
+        <label><input type="checkbox" id="f-due"> only with due</label>
+        <label><input type="checkbox" id="f-preds"> only with preds</label>
+        <label><input type="checkbox" id="f-dim" checked> dim others in diagram</label>
+      </div>
+      <div id="job-head" class="job-head"></div>
+      <div id="job-body" class="job-body" tabindex="0"><div id="job-spacer"></div></div>
+    </section>
+  </aside>
+</main>
+
+<div id="kpi-pop" class="popover kpi-pop" hidden></div>
+<div id="help" class="modal" hidden>
+  <div class="modal-box">
+    <h2>Keyboard shortcuts</h2>
+    <table class="keys">
+      <tr><td><kbd>+</kbd> <kbd>-</kbd></td><td>zoom about the centre</td><td><kbd>←</kbd> <kbd>→</kbd></td><td>pan 20 % (Shift: 100 %)</td></tr>
+      <tr><td><kbd>R</kbd></td><td>reset the view</td><td><kbd>F</kbd></td><td>fit the selection</td></tr>
+      <tr><td><kbd>Esc</kbd></td><td>clear selection, close</td><td><kbd>N</kbd> <kbd>P</kbd></td><td>next / previous job in list order</td></tr>
+      <tr><td><kbd>0</kbd>–<kbd>4</kbd></td><td>focus a crane</td><td><kbd>S</kbd></td><td>safety corridor</td></tr>
+      <tr><td><kbd>J</kbd></td><td>all job marks</td><td><kbd>L</kbd></td><td>crane line labels</td></tr>
+      <tr><td><kbd>T</kbd></td><td>s ↔ h:mm:ss</td><td><kbd>/</kbd></td><td>job filter</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd></td><td>run</td><td><kbd>Ctrl</kbd>+<kbd>.</kbd></td><td>stop</td></tr>
+      <tr><td><kbd>Space</kbd></td><td>freeze live plans</td><td><kbd>]</kbd></td><td>collapse right column</td></tr>
+    </table>
+    <h2>Mouse</h2>
+    <p>Wheel: zoom time about the cursor. Shift+wheel or horizontal swipe: pan. Drag: pan.
+       Shift+drag: zoom to a range. Double-click: reset. Minimap: drag the window or its edges, click to centre, drag elsewhere to brush.</p>
+    <p class="muted">Press <kbd>Esc</kbd> or click outside to close.</p>
+  </div>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

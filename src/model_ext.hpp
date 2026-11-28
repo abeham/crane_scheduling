@@ -31,4 +31,6 @@ struct ExtPlan {
     bool feasible = false;
 };
 
-ExtPlan solveCranesExt(const CraneData& in, const ExtOptions& o, double seconds, int threads, long long seed, long long work);
+// warm: a start (seq and crane over all items, as ExtPlan has them), e.g. the previous slice's plan
+ExtPlan solveCranesExt(const CraneData& in, const ExtOptions& o, double seconds, int threads, long long seed, long long work,
+                       const WarmStart* warm = nullptr);

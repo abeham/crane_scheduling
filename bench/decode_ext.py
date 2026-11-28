@@ -182,6 +182,8 @@ def decode_ext(inst, opts, seq, asg) -> ExtPlan:
     max_excess = opts.get("max_excess_loaded")
     if push_loaded:
         K += 1
+    if opts.get("pickup_share", 1.0) < 1:      # as src/model_ext.cpp: a slot for the arrival at D
+        K = min(KNOTS + 3, K + 1)
     tool = list(tools["initial"]) if tools else [-1] * C
     ch = tools["change_time"] if tools else 0.0
     avail = {}                                   # stations: per type, when each copy is there
@@ -198,6 +200,10 @@ def decode_ext(inst, opts, seq, asg) -> ExtPlan:
     cleared = [False] * len(zones)              # F: the zone's own step is done
     for item in seq:
         kind, kfix, P, D, svc, vl, ready, due = item_data(inst, opts, item)
+        # up: when the pickup service ends (pickup_share < 1: the rest is served at D, standing
+        # there after the loaded leg until the end; a pause keeps its duration whole)
+        r = opts.get("pickup_share", 1.0)
+        up = r * svc if kind == "act" and r < 1 else svc
         pos = [kn[c][-1][1] for c in range(C)]
         free = [kn[c][-1][0] for c in range(C)]
         if kind == "zone":
@@ -241,10 +247,10 @@ def decode_ext(inst, opts, seq, asg) -> ExtPlan:
             standing at the pickup)."""
             if c == k:
                 if leg1:
-                    return run + [(dead, P), (dead + svc, P)]
+                    return run + [(dead, P), (dead + up, P)]
                 if push_loaded:
-                    return run + [(dead, P), (dead + svc, P), (dead + svc + hold, P), (dead + svc + hold + flow, D)]
-                return run + [(dead, P), (dead + svc, P), (dead + svc + flow, D)]
+                    return run + [(dead, P), (dead + up, P), (dead + up + hold, P), (dead + up + hold + flow, D)]
+                return run + [(dead, P), (dead + up, P), (dead + up + flow, D)]
             return [(0.0, pos[c]), (abs(q[c] - pos[c]) / ve, q[c])]
 
         def track_bound(m, d, g, f):
@@ -281,14 +287,14 @@ def decode_ext(inst, opts, seq, asg) -> ExtPlan:
             if free[m] < X:
                 cands.append((X, "track"))
         S, why = max(cands, key=lambda t: t[0])
-        L2 = S + dead + svc                     # A: when the loaded leg starts
+        L2 = S + dead + up                      # A: when the loaded leg starts
         if push_loaded and kind != "zone":
             for m, d, g in pairs:
                 if m == k:
                     L2 = max(L2, track_bound(m, d, g, [(0.0, P), (flow, D)]))
-            if max_excess is not None and L2 - (S + dead + svc) > max_excess + EPS:
-                S, why = L2 - max_excess - dead - svc, "excess"
-            hold = L2 - (S + dead + svc)
+            if max_excess is not None and L2 - (S + dead + up) > max_excess + EPS:
+                S, why = L2 - max_excess - dead - up, "excess"
+            hold = L2 - (S + dead + up)
         # zones: every mover leaves a zone before it is blocked or enters only after
         own_zone = item - inst.n - len(opts["pauses"]) if kind == "zone" else -1
         # each (mover, zone) pair forbids the starts in an open interval (L, H); the start is the
@@ -326,6 +332,8 @@ def decode_ext(inst, opts, seq, asg) -> ExtPlan:
             if c == k:
                 arrive[c] = end
                 pts = [(S + u, x) for u, x in path(c)]
+                if up < svc and end > pts[-1][0]:      # the dropoff service, standing at D
+                    pts.append((end, D))
                 kn[c] = kn[c][len(pts) - K:] + pts
             elif mv[c]:
                 st = max(S, free[c])

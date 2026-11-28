@@ -63,6 +63,7 @@ template <int C> constexpr int kParts = W * C + 5 + kMaxZones + kMaxTypes;
 
 // per item (activities, pauses, zones)
 constexpr Vector<double> hKind, hP, hD, hSvc, hVl, hReady, hReq, hZi;
+constexpr Vector<double> hUp;           // split service: the part at the pickup (a pause: its duration)
 constexpr Vector<int> hCrane;
 constexpr Table<double> hPrec;          // hPrec(item, pre) = 1; column NI: "no activity"
 constexpr Table<double> hTC;            // per_crane change positions: (crane, type)
@@ -74,6 +75,7 @@ struct Cfg {
     int K = 8;
     int zones = 0, types = 0;
     bool tools = false, stations = false, push = false, uniform = true, pauses = false;
+    bool split = false;     // the service split between pickup and dropoff (pickup_share < 1)
     double ve = 1, s = 0, ch = 0, maxEx = -1;
     std::vector<Zone> zone;
     std::vector<double> minPos, maxPos;
@@ -228,20 +230,24 @@ ops::LamState<kParts<C>> step(const std::array<Int, kParts<C> + 1>& x, const Cfg
         S = max(S, hPrec(item, x[P_LAST(d)]) * (x[P_LEND(d)] - dead));       // pick >= end of a predecessor
         S = max(S, (mv[d] - mine[d]) * x[P_KT(d, 2)]);                       // pushed: its knots don't overflow
     }
-    // paths, as offsets from each mover's start; k's has the hold (push_loaded) once it is known
+    // paths, as offsets from each mover's start; k's has the hold (push_loaded) once it is known.
+    // up: when k's pickup service ends; with the split service (pickup_share < 1) k then stands
+    // at D for the rest of it after its last knot, until its end (standing after the last knot
+    // is implied everywhere). Without the split, up is svc itself: the same tape as before.
+    const Int up = g.split ? Int(hUp[item]) : svc;
     Int hold = 0;
     auto kpath = [&](bool leg1) {
         Knots f = run;
         f.push_back({dead, P});
-        f.push_back({dead + svc, P});
+        f.push_back({dead + up, P});
         if (leg1) return f;
-        if (g.push) f.push_back({dead + svc + hold, P});
-        f.push_back({dead + svc + hold + flow, D});
+        if (g.push) f.push_back({dead + up + hold, P});
+        f.push_back({dead + up + hold + flow, D});
         return f;
     };
     // The track bound of mover m (m = c if mIsC, else c + 1) against the other crane d of the pair
     // (c, c + 1), for a path f given as one per crane; base: the reduced knots of src/model.cpp.
-    const bool base = !g.tools && !g.push && g.uniform;   // the base arithmetic assumes one speed
+    const bool base = !g.tools && !g.push && g.uniform && !g.split;   // the base arithmetic assumes one speed, no split
     auto pairBound = [&](int c, const Int& mIsC, const Knots& fk, bool kOnly) -> std::pair<Int, Int> {
         auto sel = [&](const Int& a, const Int& b) { return iif(mIsC, a, b); };
         const Int sg = 2 * mIsC - 1;
@@ -300,8 +306,8 @@ ops::LamState<kParts<C>> step(const std::array<Int, kParts<C> + 1>& x, const Cfg
             const auto [X, isK] = pairBound(c, mIsC, leg, true);
             X2 = max(X2, iif(isK && (isZone == Int(0)), X, Int(-kFar)));
         }
-        if (g.maxEx >= 0) S = max(S, X2 - Int(g.maxEx) - dead - svc);
-        hold = max(Int(0), X2 - (S + dead + svc));
+        if (g.maxEx >= 0) S = max(S, X2 - Int(g.maxEx) - dead - up);
+        hold = max(Int(0), X2 - (S + dead + up));
         if (g.zones > 0) hold = iif(isZone, Int(0), hold);
     }
     // F: every mover leaves a zone before it is blocked or enters it only after. Each (mover,
@@ -360,7 +366,9 @@ ops::LamState<kParts<C>> step(const std::array<Int, kParts<C> + 1>& x, const Cfg
     ops::LamState<kParts<C>> out;
     Int zend = S, span = x[P_SPAN<C>];
     const Knots kp = kpath(false);
-    const int Lk = static_cast<int>(kp.size());
+    // k's path, appended to its knots: without its last knot, which is the end (the free time
+    // stores it); with the split service its last knot is the arrival at D, before the end, so all
+    const int Lk = static_cast<int>(kp.size()) + (g.split ? 1 : 0);
     for (int c = 0; c < C; ++c) {
         const Int fc = fr[c], pc = pos[c];
         const Int st = max(S, fc), arr = st + abs(q[c] - pc) / ve;
@@ -431,7 +439,7 @@ void craneDomain(const CraneData& in, int a, int& lo, int& hi) {
 }
 
 template <int C>
-ExtPlan solveC(const CraneData& in, const ExtOptions& o, double seconds, int threads, long long seed, long long work) {
+ExtPlan solveC(const CraneData& in, const ExtOptions& o, double seconds, int threads, long long seed, long long work, const WarmStart* warm) {
     const int N = in.n, NP = static_cast<int>(o.pauses.size()), NZ = static_cast<int>(o.zones.size());
     const int NI = N + NP + NZ;
     if (NZ > kMaxZones) throw std::invalid_argument("at most " + std::to_string(kMaxZones) + " zones");
@@ -448,9 +456,13 @@ ExtPlan solveC(const CraneData& in, const ExtOptions& o, double seconds, int thr
     g.s = in.safety;
     g.ch = o.changeTime;
     g.maxEx = o.pushLoaded ? o.maxExcessLoaded : -1;
+    g.split = o.pickupShare < 1;
     g.minPos = in.minPos;
     g.maxPos = in.maxPos;
     g.K = 8 + (g.tools ? 2 : 0) + (g.push ? 1 : 0);
+    // the split service adds a knot to k's path; one more slot where the parts have room (they
+    // are sized for tools and push_loaded together, kKmax)
+    if (o.pickupShare < 1) g.K = std::min(kKmax, g.K + 1);
     for (double v : o.speedLoaded) g.uniform = g.uniform && v == o.speedEmpty;
     g.uniform = g.uniform && !g.tools;      // tool stops: segments of any length, still at +-v; kept general
 
@@ -503,6 +515,11 @@ ExtPlan solveC(const CraneData& in, const ExtOptions& o, double seconds, int thr
         for (int j = 0; j < o.types; ++j) sp[static_cast<size_t>(j)] = o.station[static_cast<size_t>(j)].pos;
     m.bind(hKind = kind, hP = P, hD = D, hSvc = svc, hVl = vl, hReady = ready, hReq = req, hZi = zi,
            hPrec = prec, hTC = tc, hSP = sp, hCS = cs, hMin = in.minPos, hMax = in.maxPos, hCrane = crane);
+    if (g.split) {      // the pickup's share of an activity's service; pauses and zones keep theirs whole
+        std::vector<double> upv(svc);
+        for (int a = 0; a < N; ++a) upv[static_cast<size_t>(a)] = o.pickupShare * in.service;
+        m.bind(hUp = upv);
+    }
 
     ops::InitState<kParts<C>> init;
     for (int c = 0; c < C; ++c) {
@@ -555,7 +572,12 @@ ExtPlan solveC(const CraneData& in, const ExtOptions& o, double seconds, int thr
     if (threads > 0) hints.threads(threads);
     if (seed >= 0) hints.seed(static_cast<std::uint64_t>(seed));
     if (work > 0) hints.work(work);
-    hints.start(crane, zone);
+    if (warm) {                 // items: activities, pauses, zones (as plan.seq and plan.crane)
+        hints.start(sequence, warm->seq);
+        hints.start(crane, warm->crane);
+    } else {
+        hints.start(crane, zone);
+    }
     auto sol = m.solve(Duration(seconds), hints);
 
     // the plan: steps, and every crane's trajectory from the knots of every step's state
@@ -624,17 +646,17 @@ ExtPlan solveC(const CraneData& in, const ExtOptions& o, double seconds, int thr
 }
 
 template <int C>
-ExtPlan dispatch(const CraneData& in, const ExtOptions& o, double seconds, int threads, long long seed, long long work) {
+ExtPlan dispatch(const CraneData& in, const ExtOptions& o, double seconds, int threads, long long seed, long long work, const WarmStart* warm) {
     if constexpr (C > kMaxCranes) {
         throw std::invalid_argument("at most " + std::to_string(kMaxCranes) + " cranes");
     } else {
-        if (in.cranes == C) return solveC<C>(in, o, seconds, threads, seed, work);
-        return dispatch<C + 1>(in, o, seconds, threads, seed, work);
+        if (in.cranes == C) return solveC<C>(in, o, seconds, threads, seed, work, warm);
+        return dispatch<C + 1>(in, o, seconds, threads, seed, work, warm);
     }
 }
 } // namespace
 
-ExtPlan solveCranesExt(const CraneData& in, const ExtOptions& o, double seconds, int threads, long long seed, long long work) {
+ExtPlan solveCranesExt(const CraneData& in, const ExtOptions& o, double seconds, int threads, long long seed, long long work, const WarmStart* warm) {
     if (in.cranes < 1) throw std::invalid_argument("need at least one crane");
-    return dispatch<1>(in, o, seconds, threads, seed, work);
+    return dispatch<1>(in, o, seconds, threads, seed, work, warm);
 }

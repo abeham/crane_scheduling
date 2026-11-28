@@ -29,6 +29,7 @@ class Inst:
     maxpos: list[float]
     preds: list[list[int]]                       # preds[a]: activities that must end before a's pick
     lo: list[int] = field(default_factory=list)  # allowed cranes of a: lo[a]..hi[a]
+    pick_share: float = 1.0                      # share of the service at the pickup, the rest at the dropoff
     hi: list[int] = field(default_factory=list)
 
     def work(self, a: int) -> float:
@@ -78,6 +79,12 @@ def domain(inst: Inst, a: int, lo: int, hi: int) -> tuple[int, int]:
     return min(ok), max(ok)
 
 
+def plan_share(path: Path | str) -> float:
+    """The pickup share a crane_run plan was made with: `pickup_share r` in its first line, else 1."""
+    head = Path(path).read_text().splitlines()[0].split()
+    return float(head[head.index("pickup_share") + 1]) if "pickup_share" in head else 1.0
+
+
 def read_plan(path: Path | str) -> list[tuple[int, int, float, float, float, list[float], list[float]]]:
     """(activity, crane, start, pick, end, positions after the step, move starts) per step of a
     crane_run plan. Plans without move columns (before the entry decoder) start every move at
@@ -99,7 +106,8 @@ def read_plan(path: Path | str) -> list[tuple[int, int, float, float, float, lis
 
 def trajectories(inst: Inst, plan) -> list[list[tuple[float, float]]]:
     """Each crane's piecewise-linear trajectory [(t, x), ...] in a plan, built as src/check.cpp
-    builds it: the assigned crane goes to the pickup, serves, goes to the dropoff; a crane
+    builds it: the assigned crane goes to the pickup, serves there for its share of the service
+    (inst.pick_share), goes to the dropoff and serves there for the rest; a crane
     whose position changes in a step moves there at speed from its move start."""
     tr = [[(0.0, x)] for x in inst.init]
     pos = list(inst.init)
@@ -118,8 +126,13 @@ def trajectories(inst: Inst, plan) -> list[list[tuple[float, float]]]:
         pick = max(pick, arrive)
         if pick > tr[k][-1][0]:
             tr[k].append((pick, inst.pickup[a]))
-        tr[k].append((pick + inst.service, inst.pickup[a]))
+        up = pick + inst.pick_share * inst.service
+        tr[k].append((up, inst.pickup[a]))
         if inst.dropoff[a] != inst.pickup[a]:
+            # with the whole service at the pickup, the arrival is the end (as src/check.cpp)
+            down = up + abs(inst.dropoff[a] - inst.pickup[a]) / inst.speed if inst.pick_share < 1 else pick + inst.work(a)
+            tr[k].append((down, inst.dropoff[a]))
+        if inst.pick_share < 1 and pick + inst.work(a) > tr[k][-1][0]:
             tr[k].append((pick + inst.work(a), inst.dropoff[a]))
         pos[k] = inst.dropoff[a]
         for c in range(inst.cranes):

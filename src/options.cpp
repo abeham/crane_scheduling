@@ -128,7 +128,7 @@ void keys(const J& v, const std::string& what, std::initializer_list<const char*
 
 void fill(const J& root, const CraneData& in, ExtOptions& o) {
     const size_t N = static_cast<size_t>(in.n), C = static_cast<size_t>(in.cranes);
-    keys(root, "options", {"speed", "push_loaded", "max_excess_loaded", "tools", "pauses", "zones"});
+    keys(root, "options", {"pickup_share", "speed", "push_loaded", "max_excess_loaded", "tools", "pauses", "zones"});
     o.speedEmpty = in.speed;
     double loaded = -1;
     if (const J* sp = get(root, "speed")) {
@@ -148,6 +148,9 @@ void fill(const J& root, const CraneData& in, ExtOptions& o) {
         o.pushLoaded = p->b;
     }
     if (const J* m = get(root, "max_excess_loaded")) o.maxExcessLoaded = num(*m, "max_excess_loaded");
+    o.pickupShare = in.pickShare;
+    if (const J* r = get(root, "pickup_share")) o.pickupShare = num(*r, "pickup_share");
+    if (!(o.pickupShare >= 0 && o.pickupShare <= 1)) throw std::runtime_error("pickup_share: between 0 and 1");
 
     if (const J* t = get(root, "tools")) {
         keys(*t, "tools", {"types", "required", "initial", "change_time", "mode", "per_crane", "stations"});

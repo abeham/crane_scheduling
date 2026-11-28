@@ -75,6 +75,7 @@ def main() -> int:
     ap.add_argument("--n", type=int, default=20)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--options", nargs="+", default=ALL)
+    ap.add_argument("--pickup-share", type=float, default=1.0, help="the share of the service at the pickup")
     a = ap.parse_args()
     rng = random.Random(a.seed)
     runs, bad, kinds, excused = Counter(), Counter(), Counter(), Counter()
@@ -83,6 +84,8 @@ def main() -> int:
         inst = read_instance(f)
         for _ in range(a.n):
             raw, opts = random_options(inst, rng, a.options)
+            if a.pickup_share != 1:
+                raw["pickup_share"] = opts["pickup_share"] = a.pickup_share
             acts = random_order(inst, rng)
             # pauses anywhere; zones first, so that their clearing can be in time (a zone placed
             # late is infeasible, and the check would then have to excuse its violations)

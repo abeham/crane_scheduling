@@ -22,9 +22,12 @@ x_c(0) = InitPos_c. At every time:
 - every crane is inside its range;
 - no crane moves faster than its speed limit at that time (below).
 
-Every activity a is done once, by one allowed crane k, in this order: k is at P from `pick` to
-`pick + service` (the **service**; it stands still), then carries the load from P to D, arriving at
-`drop`. The crane is **loaded** from `pick + service` to `drop`. Then: `pick >= ReadyTime`,
+Every activity a is done once, by one allowed crane k, in this order: k stands at P from `pick`
+to `pick + r * service` (picking up), carries the load from P to D, and stands at D for the last
+`(1 - r) * service` before `drop` (setting down). r is the **pickup share** of the service
+(`pickup_share`, below; default 1: the whole service at the pickup, the crane leaves D at once).
+The crane is **loaded** from `pick + r * service` to `drop - (1 - r) * service`, and `drop - pick`
+is the service plus the loaded leg's time, whatever r. Then: `pick >= ReadyTime`,
 `pick >= drop` of every predecessor, `drop <= DueDate` (if > 0). A crane does one thing at a time:
 its activities' [pick, drop] intervals, its tool changes and its pauses don't overlap.
 
@@ -41,6 +44,7 @@ JSON, every key optional; an absent key means the base behaviour.
 
 ```json
 {
+  "pickup_share": 0.5,
   "speed":        {"empty": 1.66, "loaded": 1.2, "loaded_by_activity": [1.2, 1.0, ...]},
   "push_loaded":  false,
   "max_excess_loaded": 60,
@@ -58,6 +62,13 @@ JSON, every key optional; an absent key means the base behaviour.
 }
 ```
 
+### Pickup share of the service
+
+- `pickup_share` r (default 1, at least 0 and at most 1): the share of `service` the crane spends
+  at the pickup; the rest it spends at the dropoff, at the end of the activity (above). With 0.5
+  the crane picks up for half the service and sets down for the other half.
+- Pauses (option E) have no service: a pause is its duration at its position, whatever r.
+
 ### C. Speeds
 
 - `speed.empty` (default: the `.dat` speed v) is the speed limit of a crane that is not loaded.
@@ -70,8 +81,10 @@ JSON, every key optional; an absent key means the base behaviour.
 ### A. Pushing a loaded crane
 
 - `push_loaded: false` (default): a loaded crane moves straight from P to D at its full loaded
-  speed: `drop = pick + service + |D - P| / v_loaded(a)`, with no stop or detour.
-- `push_loaded: true`: the loaded leg may be any path from P to D within the loaded speed limit:
+  speed: `drop = pick + service + |D - P| / v_loaded(a)`, with no stop or detour between the
+  pickup service and the dropoff service.
+- `push_loaded: true`: the loaded leg (from `pick + r * service` to `drop - (1 - r) * service`)
+  may be any path from P to D within the loaded speed limit:
   the crane may stop, give way or move back while loaded. It may then be displaced by a neighbour
   (pushed) while it carries the load.
 
@@ -148,8 +161,8 @@ specification only, without the decoder's rules. With a tolerance of 1e-6 relati
    `v_loaded(a)`, else `speed.empty`), every crane stays in its range;
 2. safety between neighbours at every breakpoint of either trajectory (exact for piecewise-linear
    motion);
-3. every activity once, on an allowed crane; the crane stands at P through the service; the
-   loaded leg ends at D at `drop`; without `push_loaded` the loaded leg is straight at full speed;
+3. every activity once, on an allowed crane; the crane stands at P through the pickup service
+   and at D through the dropoff service (`pickup_share`); the loaded leg runs from P to D between them; without `push_loaded` the loaded leg is straight at full speed;
    with `max_excess_loaded` the excess is within it; ready times, precedences, due dates;
 4. a crane's activities, changes and pauses don't overlap in time; during a change or a pause the
    crane stands still at its position;

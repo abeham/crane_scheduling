@@ -9,8 +9,9 @@ time. Checked, with a tolerance of the rounding the trajectories were written wi
   - the cranes start at their initial positions at time 0;
   - no crane moves faster than the speed; neighbours keep the safety distance and every crane
     stays in its range (both exact at the rows, as distances are linear between them);
-  - every activity once: its crane is at the pickup from the pick through the service, then
-    carries the load straight to the dropoff at full speed; at most one activity per crane at
+  - every activity once: its crane is at the pickup from the pick through its share of the
+    service (inst.pick_share), carries the load straight to the dropoff at full speed, and is
+    there through the rest of the service; at most one activity per crane at
     a time; pick >= ready, pick >= end of each predecessor, end <= due.
 """
 from __future__ import annotations
@@ -53,12 +54,16 @@ def check(inst: Inst, rows: list[tuple[float, list[float]]], acts: list[tuple[in
     end = {a: p + inst.work(a) for a, _, p in acts}
     for a, k, p in acts:
         P, D = inst.pickup[a], inst.dropoff[a]
-        e0 = p + inst.service
+        e0 = p + inst.pick_share * inst.service              # the pickup service ends
+        e1 = end[a] - (1 - inst.pick_share) * inst.service   # the dropoff service starts
         ts = [p, e0] + [t for t, _ in rows if p < t < e0]
         if any(abs(at(k, t) - P) > tol for t in ts):
             err.append(f"activity {a}: crane {k} leaves the pickup during the service")
-        for t in [e0, end[a]] + [t for t, _ in rows if e0 < t < end[a]]:
-            want = P + (D - P) * (t - e0) / max(1e-9, end[a] - e0)
+        ts = [e1, end[a]] + [t for t, _ in rows if e1 < t < end[a]]
+        if inst.pick_share < 1 and any(abs(at(k, t) - D) > tol for t in ts):
+            err.append(f"activity {a}: crane {k} leaves the dropoff during the service")
+        for t in [e0, e1] + [t for t, _ in rows if e0 < t < e1]:
+            want = P + (D - P) * (t - e0) / max(1e-9, e1 - e0)
             if abs(at(k, t) - want) > tol:
                 err.append(f"activity {a}: crane {k} not on the straight loaded move at {t:.2f}")
                 break

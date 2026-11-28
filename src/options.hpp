@@ -27,6 +27,7 @@ struct ExtOptions {
     std::vector<double> speedLoaded;        // per activity; default: speed.loaded, or empty
     bool pushLoaded = false;
     double maxExcessLoaded = -1;            // < 0: no bound
+    double pickupShare = 1;                 // share of the service at the pickup, the rest at the dropoff
     // tools
     bool tools = false;
     bool stations = false;                  // mode: stations, else per_crane

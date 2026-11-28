@@ -88,28 +88,37 @@ constexpr Vector<double> hCS;                  // c * safety, per crane
 constexpr Vector<int> hCrane;                  // follows the crane decision
 constexpr Table<double> hPrec;                 // hPrec(suc, pre) = 1; column N: "no activity"
 constexpr Value<double> hSafety, hSpeed, hService;
+constexpr Value<double> hUp;                   // track with the split service (rule 4): the pickup's share of the service
 
 // rules: 0 strict, 1 entry, 2 follow (one more part per crane: when its last straight leg
 // starts), 3 track (per crane its last kKnots breakpoints and its last activity's end instead
 // of the swept stretch)
 constexpr int kKnots = 8;              // a crane's trajectory: its last 8 breakpoints (time, position)
-template <int R> constexpr int W = R == 3 ? 3 + 2 * (kKnots - 1) + 1 : 5;   // parts per crane
+// rule 4: track with the service split between pickup and dropoff (CraneData::pickShare < 1).
+// k's path has one breakpoint more (its arrival at D, before the dropoff service), so it keeps
+// one more: with 8 the knot bound set 1.1-1.3 % of the starts in random plans at share 0.5.
+template <int R> constexpr int kK = R == 4 ? kKnots + 1 : kKnots;
+template <int R> constexpr int W = R >= 3 ? 3 + 2 * (kK<R> - 1) + 1 : 5;   // parts per crane
 template <int C, int R = 0> constexpr int kParts = W<R> * C + 3 + (R == 2 ? C : 0);
 // per crane: pos and free are its last breakpoint (track: knot kKnots - 1)
 template <int R> constexpr int P_POS(int c) { return W<R> * c + 0; }
 template <int R> constexpr int P_FREE(int c) { return W<R> * c + 1; }
-template <int R> constexpr int P_LAST(int c) { return W<R> * c + (R == 3 ? 2 : 4); }
+template <int R> constexpr int P_LAST(int c) { return W<R> * c + (R >= 3 ? 2 : 4); }
 constexpr int P_LO(int c) { return 5 * c + 2; }            // strict, entry, follow
 constexpr int P_HI(int c) { return 5 * c + 3; }
-constexpr int P_LEND(int c) { return W<3> * c + 3; }        // track: the end of its last activity
-constexpr int P_KT(int c, int j) { return W<3> * c + 4 + 2 * j; }   // track: knot j < kKnots - 1
-constexpr int P_KX(int c, int j) { return W<3> * c + 5 + 2 * j; }
+template <int R> constexpr int P_LEND(int c) { return W<R> * c + 3; }        // track: the end of its last activity
+template <int R> constexpr int P_KT(int c, int j) { return W<R> * c + 4 + 2 * j; }   // track: knot j < kK - 1
+template <int R> constexpr int P_KX(int c, int j) { return W<R> * c + 5 + 2 * j; }
 template <int C, int R> constexpr int P_S = W<R> * C;
 template <int C, int R> constexpr int P_PICK = W<R> * C + 1;
 template <int C, int R> constexpr int P_END = W<R> * C + 2;
 template <int C> constexpr int P_LEAD(int c) { return 5 * C + 3 + c; }
 constexpr double kFar = 1e12;          // later or earlier than any time of a plan (finite: no inf * 0)
 
+// Rule 4 (track, split service): pickShare of the service at the pickup, the rest at the
+// dropoff. k's path is then (S, p), (pick, P), (pick + up, P), (pick + up + flow, D) and it
+// stands at D until its end: one breakpoint more. Rule 3 is the lambda with the whole service at
+// the pickup, unchanged.
 template <int C, int R>
 ops::LamState<kParts<C, R>> step(const std::array<Int, kParts<C, R> + 1>& x) {
     const Int item = x[kParts<C, R>];
@@ -175,7 +184,7 @@ ops::LamState<kParts<C, R>> step(const std::array<Int, kParts<C, R> + 1>& x) {
             }
         }
     } else {
-        // Track. Every crane keeps its last kKnots breakpoints; S never decreases and a crane
+        // Track. Every crane keeps its last kK<R> breakpoints; S never decreases and a crane
         // that moves keeps those from before S that it needs, so from S on its trajectory is
         // known exactly. For each neighbour pair the crane nearer k, m, moves towards the
         // other, d, or the pair doesn't move. In m's direction (sign g), m's new path f, as
@@ -193,8 +202,8 @@ ops::LamState<kParts<C, R>> step(const std::array<Int, kParts<C, R> + 1>& x) {
         for (int d = 0; d < C; ++d) {
             const Int fd = x[P_FREE<R>(d)];
             S = max(S, mine[d] * fd);                                       // k ends its last move first
-            S = max(S, hPrec(item, x[P_LAST<R>(d)]) * (x[P_LEND(d)] - dead)); // pick >= end of a predecessor
-            S = max(S, (mv[d] - mine[d]) * x[P_KT(d, 2)]);                  // pushed: its knots don't overflow
+            S = max(S, hPrec(item, x[P_LAST<R>(d)]) * (x[P_LEND<R>(d)] - dead)); // pick >= end of a predecessor
+            S = max(S, (mv[d] - mine[d]) * x[P_KT<R>(d, 2)]);                  // pushed: its knots don't overflow
         }
         for (int c = 0; c + 1 < C; ++c) {
             const Int g = k <= Int(c);                   // m = c, d = c + 1; else m = c + 1, d = c
@@ -207,21 +216,29 @@ ops::LamState<kParts<C, R>> step(const std::array<Int, kParts<C, R> + 1>& x) {
             const Int fd = sel(x[P_FREE<R>(c + 1)], x[P_FREE<R>(c)]), pd = sel(x[P_POS<R>(c + 1)], x[P_POS<R>(c)]);
             // f: m's path; knots 0, 1 (pickup or push target), 2 (end of service), 3 (the target)
             const Int pu = abs(qm - pm) / v;
-            const Int u1 = iif(mm, dead, pu), u2 = iif(mm, dead + svc, pu), u3 = iif(mm, dead + svc + flow, pu);
+            const Int u1 = iif(mm, dead, pu);
+            Int u2, u3;     // the end of k's pickup service, and its arrival at D
+            if constexpr (R == 4) {
+                u2 = iif(mm, dead + hUp, pu);
+                u3 = iif(mm, dead + hUp + flow, pu);
+            } else {
+                u2 = iif(mm, dead + svc, pu);
+                u3 = iif(mm, dead + svc + flow, pu);
+            }
             const Int y0 = sg * pm, y1 = sg * iif(mm, P, qm), y3 = sg * iif(mm, D, qm);
             // h: d's trajectory less safety, in m's direction; knot 6 is d's push in this step
-            std::array<Int, kKnots + 1> ht, hx;
-            for (int j = 0; j + 1 < kKnots; ++j) {
-                ht[j] = sel(x[P_KT(c + 1, j)], x[P_KT(c, j)]);
-                hx[j] = sg * sel(x[P_KX(c + 1, j)], x[P_KX(c, j)]) - s;
+            std::array<Int, kK<R> + 1> ht, hx;
+            for (int j = 0; j + 1 < kK<R>; ++j) {
+                ht[j] = sel(x[P_KT<R>(c + 1, j)], x[P_KT<R>(c, j)]);
+                hx[j] = sg * sel(x[P_KX<R>(c + 1, j)], x[P_KX<R>(c, j)]) - s;
             }
-            ht[kKnots - 1] = fd;
-            hx[kKnots - 1] = sg * pd - s;
-            ht[kKnots] = fd + abs(qd - pd) / v;
-            hx[kKnots] = sg * qd - s;
+            ht[kK<R> - 1] = fd;
+            hx[kK<R> - 1] = sg * pd - s;
+            ht[kK<R>] = fd + abs(qd - pd) / v;
+            hx[kK<R>] = sg * qd - s;
             auto lastBelow = [&](const Int& y) {
                 Int t = Int(-kFar);
-                for (int j = 0; j < kKnots; ++j)
+                for (int j = 0; j < kK<R>; ++j)
                     t = max(t, iif(hx[j + 1] < y, ht[j + 1], iif(hx[j] < y, ht[j] + (y - hx[j]) / v, Int(-kFar))));
                 return t;
             };
@@ -232,7 +249,7 @@ ops::LamState<kParts<C, R>> step(const std::array<Int, kParts<C, R> + 1>& x) {
                 return min(seg(y0, y1, Int(0)), seg(y1, y3, u2));
             };
             Int X = max(max(lastBelow(y0), lastBelow(y1) - u1), lastBelow(y3) - u3);
-            for (int j = 0; j <= kKnots; ++j) X = max(X, ht[j] - firstAbove(hx[j]));
+            for (int j = 0; j <= kK<R>; ++j) X = max(X, ht[j] - firstAbove(hx[j]));
             X = iif(mvd, min(X, fd), X);
             S = max(S, iif(mvm && (fm < X), X, Int(0)));
         }
@@ -249,24 +266,32 @@ ops::LamState<kParts<C, R>> step(const std::array<Int, kParts<C, R> + 1>& x) {
             out.part[P_FREE<R>(c)] = iif(mine[c], end, max(fc, S + (nhi[c] - nlo[c]) / v)).n;
             out.part[P_LO(c)] = iif(mv[c], nlo[c], x[P_LO(c)]).n;
             out.part[P_HI(c)] = iif(mv[c], nhi[c], x[P_HI(c)]).n;
-        } else if constexpr (R == 3) {
-            // k: [knots 4 to kKnots - 1, (S, p), (pick, P), (pick + service, P)], then (end, D);
-            // pushed: [knots 2 to kKnots - 1, (start, p)], then (arrival, q); standing: unchanged
+        } else if constexpr (R >= 3) {
+            // k: [knots 4 to kK<R> - 1, (S, p), (pick, P), (pick + service, P)], then (end, D);
+            // pushed: [knots 2 to kK<R> - 1, (start, p)], then (arrival, q); standing: unchanged
             const Int pc = x[P_POS<R>(c)];
             const Int st = max(S, fc), arr = st + abs(q[c] - pc) / v;
             const Int psh = mv[c] - mine[c];
-            auto kt = [&](int j) { return j + 1 < kKnots ? x[P_KT(c, j)] : fc; };
-            auto kx = [&](int j) { return j + 1 < kKnots ? x[P_KX(c, j)] : pc; };
-            for (int j = 0; j + 1 < kKnots; ++j) {
-                const int n = kKnots - 4;    // k keeps its last n knots, a pushed crane its last kKnots - 2
-                const Int mt = j < n ? kt(j + 4) : j == n ? S : j == n + 1 ? pick : pick + hService;
-                const Int mx = j < n ? kx(j + 4) : j == n ? pc : P;
-                const Int pt = j + 2 < kKnots ? kt(j + 2) : st, px = j + 2 < kKnots ? kx(j + 2) : pc;
-                out.part[P_KT(c, j)] = iif(mine[c], mt, iif(psh, pt, kt(j))).n;
-                out.part[P_KX(c, j)] = iif(mine[c], mx, iif(psh, px, kx(j))).n;
+            auto kt = [&](int j) { return j + 1 < kK<R> ? x[P_KT<R>(c, j)] : fc; };
+            auto kx = [&](int j) { return j + 1 < kK<R> ? x[P_KX<R>(c, j)] : pc; };
+            for (int j = 0; j + 1 < kK<R>; ++j) {
+                // k keeps its last n knots, a pushed crane its last kK<R> - 2; rule 4: k's path has
+                // one knot more, its arrival at D (rule 4: it then stands there until its end)
+                const int L = R == 4 ? 5 : 4, n = kK<R> - L;
+                Int mt, mx;
+                if constexpr (R == 4) {
+                    mt = j < n ? kt(j + L) : j == n ? S : j == n + 1 ? pick : j == n + 2 ? pick + hUp : pick + hUp + (B - A) / v;
+                    mx = j < n ? kx(j + L) : j == n ? pc : j < n + 3 ? P : D;
+                } else {
+                    mt = j < n ? kt(j + 4) : j == n ? S : j == n + 1 ? pick : pick + hService;
+                    mx = j < n ? kx(j + 4) : j == n ? pc : P;
+                }
+                const Int pt = j + 2 < kK<R> ? kt(j + 2) : st, px = j + 2 < kK<R> ? kx(j + 2) : pc;
+                out.part[P_KT<R>(c, j)] = iif(mine[c], mt, iif(psh, pt, kt(j))).n;
+                out.part[P_KX<R>(c, j)] = iif(mine[c], mx, iif(psh, px, kx(j))).n;
             }
             out.part[P_FREE<R>(c)] = iif(mine[c], end, iif(mv[c], arr, fc)).n;
-            out.part[P_LEND(c)] = iif(mine[c], end, x[P_LEND(c)]).n;
+            out.part[P_LEND<R>(c)] = iif(mine[c], end, x[P_LEND<R>(c)]).n;
         } else {
             // a pushed crane that starts late is in its previous move until then: its
             // stretch until the new free time covers both moves
@@ -306,7 +331,7 @@ void craneDomain(const CraneData& in, int a, int& lo, int& hi) {
 }
 
 template <int C, int R>
-CranePlan solveC(const CraneData& in, double seconds, int threads, long long seed, long long work) {
+CranePlan solveC(const CraneData& in, double seconds, int threads, long long seed, long long work, const WarmStart* warm) {
     const int N = in.n;
     Model m;
     std::vector<int> items(static_cast<size_t>(N));
@@ -329,6 +354,7 @@ CranePlan solveC(const CraneData& in, double seconds, int threads, long long see
     m.bind(hPick = in.pickup, hDrop = in.dropoff, hReady = in.ready, hCS = cs,
            hPrec = prec, hSafety = in.safety, hSpeed = in.speed, hService = in.service,
            hCrane = crane);
+    if constexpr (R == 4) m.bind(hUp = in.pickShare * in.service);
 
     ops::InitState<kParts<C, R>> init;
     for (int c = 0; c < C; ++c) {
@@ -336,11 +362,11 @@ CranePlan solveC(const CraneData& in, double seconds, int threads, long long see
         init.part[P_POS<R>(c)] = p0;
         init.part[P_FREE<R>(c)] = 0.0;
         init.part[P_LAST<R>(c)] = static_cast<double>(N);
-        if constexpr (R == 3) {
-            init.part[P_LEND(c)] = 0.0;
-            for (int j = 0; j + 1 < kKnots; ++j) {
-                init.part[P_KT(c, j)] = 0.0;
-                init.part[P_KX(c, j)] = p0;
+        if constexpr (R >= 3) {
+            init.part[P_LEND<R>(c)] = 0.0;
+            for (int j = 0; j + 1 < kK<R>; ++j) {
+                init.part[P_KT<R>(c, j)] = 0.0;
+                init.part[P_KX<R>(c, j)] = p0;
             }
         } else {
             init.part[P_LO(c)] = p0;
@@ -377,7 +403,12 @@ CranePlan solveC(const CraneData& in, double seconds, int threads, long long see
     if (threads > 0) hints.threads(threads);
     if (seed >= 0) hints.seed(static_cast<std::uint64_t>(seed));
     if (work > 0) hints.work(work);
-    hints.start(crane, zone);
+    if (warm) {
+        hints.start(sequence, warm->seq);
+        hints.start(crane, warm->crane);
+    } else {
+        hints.start(crane, zone);
+    }
     auto sol = m.solve(Duration(seconds), hints);
 
     CranePlan plan;
@@ -412,27 +443,31 @@ CranePlan solveC(const CraneData& in, double seconds, int threads, long long see
 }
 
 template <int C>
-CranePlan dispatch(const CraneData& in, double seconds, int threads, long long seed, long long work, int rule) {
+CranePlan dispatch(const CraneData& in, double seconds, int threads, long long seed, long long work, int rule, const WarmStart* warm) {
     if constexpr (C > kMaxCranes) {
         throw std::invalid_argument("at most " + std::to_string(kMaxCranes) + " cranes (the decoder's scan must fit Solventia's limits)");
     } else {
         if (in.cranes == C) {
-            if (rule == 3) return solveC<C, 3>(in, seconds, threads, seed, work);
-            if (rule == 2) return solveC<C, 2>(in, seconds, threads, seed, work);
-            if (rule == 1) return solveC<C, 1>(in, seconds, threads, seed, work);
-            return solveC<C, 0>(in, seconds, threads, seed, work);
+            if (rule == 3 && in.pickShare < 1) return solveC<C, 4>(in, seconds, threads, seed, work, warm);
+            if (rule == 3) return solveC<C, 3>(in, seconds, threads, seed, work, warm);
+            if (rule == 2) return solveC<C, 2>(in, seconds, threads, seed, work, warm);
+            if (rule == 1) return solveC<C, 1>(in, seconds, threads, seed, work, warm);
+            return solveC<C, 0>(in, seconds, threads, seed, work, warm);
         }
-        return dispatch<C + 1>(in, seconds, threads, seed, work, rule);
+        return dispatch<C + 1>(in, seconds, threads, seed, work, rule, warm);
     }
 }
 } // namespace
 
 
-CranePlan solveCranes(const CraneData& in, double seconds, int threads, long long seed, long long work, Decoder decoder) {
+CranePlan solveCranes(const CraneData& in, double seconds, int threads, long long seed, long long work, Decoder decoder, const WarmStart* warm) {
     if (in.cranes < 1) throw std::invalid_argument("need at least one crane");
     int rule = 3;                         // Auto and Track
     if (decoder == Decoder::Strict) rule = 0;
     else if (decoder == Decoder::Entry) rule = 1;
     else if (decoder == Decoder::Follow) rule = 2;
-    return dispatch<1>(in, seconds, threads, seed, work, rule);
+    if (!(in.pickShare >= 0 && in.pickShare <= 1)) throw std::invalid_argument("the pickup share must be between 0 and 1");
+    if (in.pickShare < 1 && rule != 3)
+        throw std::invalid_argument("a service split between pickup and dropoff (pickup share < 1) needs the track decoder");
+    return dispatch<1>(in, seconds, threads, seed, work, rule, warm);
 }

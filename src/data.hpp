@@ -14,7 +14,8 @@ struct CraneData {
     double length = 0;              // runway length (informational; the crane ranges bind)
     double safety = 0;              // minimum distance between two neighbouring cranes
     double speed = 0;               // length units per time unit, loaded or empty
-    double service = 0;             // time to pick up and set down a load, spent at the pickup
+    double service = 0;             // time to pick up and set down a load
+    double pickShare = 1;           // the share of the service spent at the pickup; the rest at the dropoff (crane_run --pickup-share)
     std::vector<double> pickup, dropoff, ready, due;      // per activity
     std::vector<double> initPos, minPos, maxPos;          // per crane, left to right
     std::vector<int> craneLo, craneHi;                    // per activity: allowed cranes [lo, hi]
@@ -45,5 +46,8 @@ bool loadCraneData(const std::string& file, CraneData& in, std::string& error); 
 // the stretch it swept, Follow only until the neighbour's last straight leg starts, Track
 // only as long as the mover would actually meet the neighbour's trajectory. Auto is Track.
 enum class Decoder { Auto, Strict, Entry, Follow, Track };
+// A start for the search: a sequence of the activities and a crane per activity (e.g. an earlier
+// plan's, so that a run can go on in slices: run.cpp --slice).
+struct WarmStart { std::vector<int> seq, crane; };
 CranePlan solveCranes(const CraneData& in, double seconds, int threads, long long seed, long long work = 0,
-                      Decoder decoder = Decoder::Auto); // model.cpp
+                      Decoder decoder = Decoder::Auto, const WarmStart* warm = nullptr); // model.cpp
