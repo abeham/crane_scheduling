@@ -23,3 +23,12 @@ target_compile_features(crane_run PRIVATE cxx_std_20)
 if(MSVC)
   target_compile_options(crane_run PRIVATE /W4 /bigobj)
 endif()
+
+# The extended model (docs/extended-model.md): options A-F from a JSON sidecar; plans are checked
+# by bench/check_ext.py.
+add_executable(crane_run_ext src/run_ext.cpp src/model_ext.cpp src/options.cpp src/data.cpp)
+target_link_libraries(crane_run_ext PRIVATE solventia::solventia)
+target_compile_features(crane_run_ext PRIVATE cxx_std_20)
+if(MSVC)
+  target_compile_options(crane_run_ext PRIVATE /W4 /bigobj)
+endif()

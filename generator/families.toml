@@ -114,3 +114,50 @@ store = 0.1
 blocked = 0.9
 max_blockers = 4
 chain = 0.6
+
+# Industrial options of the extended model (docs/extended-model.md): the instance is a plain
+# .dat (due dates recomputed to absorb the options), the options go into a sidecar
+# <name>.options.json. One option group per entry, named by `label`; the settings below are
+# inert until an entry switches their option on (loaded, tools, pause_duration, zones, ...).
+# Pause windows and zones are placed relative to the instance's lower bound, so that they fall
+# inside the expected makespan rather than the (much looser) horizon.
+[family.industrial]
+seeds = [1, 2, 3]
+grid = [
+  { n = 30, cranes = 2, label = "speed", loaded = 0.8, loaded_min = 0.55 },
+  { n = 30, cranes = 2, label = "pause", pause_duration = 600 },
+  { n = 30, cranes = 2, label = "zone", zones = 2 },
+  { n = 30, cranes = 2, label = "toolcrane", tools = 2, tool_mode = "per_crane" },
+  { n = 30, cranes = 2, label = "toolstation", tools = 2, tool_mode = "stations" },
+  { n = 30, cranes = 2, label = "push", push_loaded = true, max_excess_loaded = 60 },
+  { n = 30, cranes = 2, label = "all", loaded = 0.8, loaded_min = 0.55, push_loaded = true, max_excess_loaded = 60, tools = 2, tool_mode = "stations", pause_duration = 600, pause_start = 0.2, zones = 2, zone_span = 1.5 },
+  { n = 60, cranes = 3, label = "speed", loaded = 0.8, loaded_min = 0.55 },
+  { n = 60, cranes = 3, label = "pause", pause_duration = 600 },
+  { n = 60, cranes = 3, label = "zone", zones = 2 },
+  { n = 60, cranes = 3, label = "toolcrane", tools = 2, tool_mode = "per_crane" },
+  { n = 60, cranes = 3, label = "toolstation", tools = 2, tool_mode = "stations" },
+  { n = 60, cranes = 3, label = "push", push_loaded = true, max_excess_loaded = 60 },
+  { n = 60, cranes = 3, label = "all", loaded = 0.8, loaded_min = 0.55, push_loaded = true, max_excess_loaded = 60, tools = 2, tool_mode = "stations", pause_duration = 600, pause_start = 0.2, zones = 2, zone_span = 1.5 },
+]
+[family.industrial.params]
+length = 400
+safety = 10
+gap = 15
+speed = 1.66
+service = 62
+layout = "docks"
+docks = "spread"
+n_docks = 8
+blocked = 0.4
+max_blockers = 2
+chain = 0.2
+tool_share = [0.45, 0.35]      # 20 % of the activities take any tool
+tool_change = 30
+tool_copies = 1
+tool_stations = "spread"
+pause_window = 1500            # a 10-minute break somewhere in 25 minutes
+pause_start = 0.35
+pause_stagger = 300            # crane c's window 5 minutes after crane c-1's
+zone_width = 60
+zone_duration = 300
+zone_span = 1.0

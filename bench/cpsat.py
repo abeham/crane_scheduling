@@ -61,7 +61,7 @@ def fl(x: float) -> int:
 
 
 class Model:
-    def __init__(self, inst: Inst, ub: float | None, lb: float):
+    def __init__(self, inst: Inst, ub: float | None, lb: float, excess: float | None = 0.0):
         self.inst = inst
         n, C = inst.n, inst.cranes
         m = self.m = cp_model.CpModel()
@@ -72,10 +72,19 @@ class Model:
         tol = 1 + math.ceil(2 * Q * inst.speed / S)     # stationarity slack
 
         self.pick = [m.NewIntVar(fl(inst.ready[a]), H, f"pick{a}") for a in range(n)]
+        # the end: the direct loaded move, or (--excess) up to `excess` later, or any later (None)
+        if excess == 0:
+            self.end = [self.pick[a] + dur[a] for a in range(n)]
+        else:
+            top = H if excess is None else fl(excess)
+            self.size = [m.NewIntVar(dur[a], dur[a] + top, f"size{a}") for a in range(n)]
+            self.end = [m.NewIntVar(0, H + top, f"end{a}") for a in range(n)]
+            for a in range(n):
+                m.Add(self.end[a] == self.pick[a] + self.size[a])
         # event times: 0, then pick, service end, end of each activity
         self.t = [m.NewConstant(0)]
         for a in range(n):
-            self.t += [self.pick[a], self.pick[a] + svc, self.pick[a] + dur[a]]
+            self.t += [self.pick[a], self.pick[a] + svc, self.end[a]]
         E = len(self.t)
         self.pos = [[m.NewIntVar(Q * int(inst.minpos[c]), Q * int(inst.maxpos[c]), f"p{c}_{e}") for e in range(E)] for c in range(C)]
         for c in range(C):
@@ -86,11 +95,11 @@ class Model:
 
         for a in range(n):
             if inst.due[a] > 0:
-                m.Add(self.pick[a] + dur[a] <= fl(inst.due[a]))
+                m.Add(self.end[a] <= fl(inst.due[a]))
             for p in inst.preds[a]:
-                m.Add(self.pick[a] >= self.pick[p] + dur[p])
+                m.Add(self.pick[a] >= self.end[p])
         self.ms = m.NewIntVar(fl(lb), H, "makespan")
-        m.AddMaxEquality(self.ms, [self.pick[a] + dur[a] for a in range(n)])
+        m.AddMaxEquality(self.ms, self.end)
 
         self.x = {}
         ivs = {c: [] for c in range(C)}
@@ -98,7 +107,10 @@ class Model:
             ks = range(inst.lo[a], inst.hi[a] + 1)
             for k in ks:
                 xa = self.x[a, k] = m.NewBoolVar(f"x{a}_{k}")
-                ivs[k].append(m.NewOptionalFixedSizeIntervalVar(self.pick[a], dur[a], xa, f"iv{a}_{k}"))
+                if excess == 0:
+                    ivs[k].append(m.NewOptionalFixedSizeIntervalVar(self.pick[a], dur[a], xa, f"iv{a}_{k}"))
+                else:
+                    ivs[k].append(m.NewOptionalIntervalVar(self.pick[a], self.size[a], self.end[a], xa, f"iv{a}_{k}"))
                 e0 = 1 + 3 * a
                 m.Add(self.pos[k][e0] == Q * int(inst.pickup[a])).OnlyEnforceIf(xa)
                 m.Add(self.pos[k][e0 + 1] == Q * int(inst.pickup[a])).OnlyEnforceIf(xa)
@@ -201,12 +213,15 @@ def main() -> int:
     ap.add_argument("--verify", action="store_true")
     ap.add_argument("--route", action="store_true", help="fix the --hint plan's routing (crane and order per crane), free the times")
     ap.add_argument("--csv", type=Path)
+    ap.add_argument("--excess", type=float, default=0.0,
+                    help="the loaded move may end this much later than the direct one (-1: any later); "
+                         "a measurement of option A/B (docs/extended-model.md); no --traj check then")
     ap.add_argument("--traj", type=Path, help="write the solution's trajectories (and check them, bench/trajcheck.py)")
     a = ap.parse_args()
     inst = read_dat(a.instance)
     lb = bounds(inst)["best"]
     t0 = time.time()
-    mod = Model(inst, a.ub, lb)
+    mod = Model(inst, a.ub, lb, None if a.excess < 0 else a.excess)
     if a.hint:
         plan = read_plan(a.hint)
         if a.route:
@@ -224,7 +239,7 @@ def main() -> int:
     print(f"{inst.name}: n {inst.n} C {inst.cranes} events {mod.E} status {name} value {value:.2f} "
           f"bound {bound:.2f} analytic {lb:.2f} time {used:.1f}s", flush=True)
     verdict = ""
-    if a.traj and found:
+    if a.traj and found and a.excess == 0:
         write_traj(a.traj, inst, mod, sol)
         from trajcheck import check
         errs = check(inst, *read_traj(a.traj))

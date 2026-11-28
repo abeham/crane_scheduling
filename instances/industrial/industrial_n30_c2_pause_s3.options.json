@@ -1,0 +1,18 @@
+{
+ "pauses": [
+  {
+   "crane": 0,
+   "pos": 100,
+   "duration": 600,
+   "earliest": 640,
+   "latest_end": 2140
+  },
+  {
+   "crane": 1,
+   "pos": 300,
+   "duration": 600,
+   "earliest": 940,
+   "latest_end": 2440
+  }
+ ]
+}
