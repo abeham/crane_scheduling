@@ -456,7 +456,7 @@ def main() -> int:
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--exe", type=Path, default=EXE["base"], help="crane_run")
     ap.add_argument("--exe-ext", type=Path, default=EXE["ext"],
-                    help="crane_run_ext (zones with push_loaded need a fixed engine: README finding 6)")
+                    help="crane_run_ext")
     a = ap.parse_args()
     EXE["base"], EXE["ext"] = a.exe.resolve(), a.exe_ext.resolve()
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)

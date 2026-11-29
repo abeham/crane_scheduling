@@ -1,13 +1,13 @@
-# Crane scheduling with the Solventia engine, consumed as a library. The track decoder needs main
-# at 4386268 or later (a tape sized by the lambda, up to 1024 scan parts, Int()); no lib tag has
-# that yet, so the default is a commit of main.
+# Crane scheduling with the Solventia engine, consumed as a library. The track decoder needs
+# lib-0.3.0 or later (a tape sized by the lambda, up to 1024 scan parts, Int()); the extended
+# model's zones need its memo in the constraint form hash (Form::lambda).
 # Configure: cmake -S . -B build [-DSOLVENTIA_GIT=<repository>] [-DSOLVENTIA_TAG=<tag>]
 # Build:     cmake --build build --config Release --parallel 8
 cmake_minimum_required(VERSION 3.28)
 project(crane_scheduling CXX)
 
 set(SOLVENTIA_GIT "https://github.com/Solentia-GmbH/Solventia.git" CACHE STRING "Solventia repository: a URL or a local path")
-set(SOLVENTIA_TAG "1f90646abfa24e76130ba55058ef17a1f96f39ac" CACHE STRING "Tag, branch or commit of Solventia (main at 1f90646)")
+set(SOLVENTIA_TAG "lib-0.3.0" CACHE STRING "Tag, branch or commit of Solventia")
 
 include(FetchContent)
 FetchContent_Declare(solventia

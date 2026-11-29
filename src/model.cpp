@@ -65,8 +65,8 @@
 // tie-breaker that gives the search a slope on makespan plateaus).
 //
 // The scan has 5 C + 3 state parts, 6 C + 3 with follow and 18 C + 3 with track. Solventia's
-// main since 4386268 takes up to 1024 parts and a lambda of any size; lib-0.1.0 and lib-0.2.0
-// took 32 parts and 256 registers, which kept follow to 2 cranes and entry to 3.
+// lib-0.3.0 (main since 4386268) takes up to 1024 parts and a lambda of any size; lib-0.1.0 and
+// lib-0.2.0 took 32 parts and 256 registers, which kept follow to 2 cranes and entry to 3.
 #include <algorithm>
 #include <array>
 #include <cmath>

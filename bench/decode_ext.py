@@ -331,7 +331,13 @@ def decode_ext(inst, opts, seq, asg) -> ExtPlan:
         for c in range(C):
             if c == k:
                 arrive[c] = end
-                pts = [(S + u, x) for u, x in path(c)]
+                # absolute times summed as src/model_ext.cpp sums them (from the pick on)
+                pts = [(S + u, x) for u, x in run] + [(pick, P), (pick + up, P)]
+                t = pick + up
+                if push_loaded:
+                    t = t + hold
+                    pts.append((t, P))
+                pts.append((t + flow, D))
                 if up < svc and end > pts[-1][0]:      # the dropoff service, standing at D
                     pts.append((end, D))
                 kn[c] = kn[c][len(pts) - K:] + pts

@@ -1,6 +1,6 @@
 # crane_scheduling
 
-Scheduling gantry cranes that share one runway, modelled with the [Solventia](https://github.com/Solentia-GmbH/Solventia) engine (branch `main` at `1f90646`; earlier results used tag `lib-0.1.0`), plus a parameterisable instance generator and a benchmark set.
+Scheduling gantry cranes that share one runway, modelled with the [Solventia](https://github.com/Solentia-GmbH/Solventia) engine (tag `lib-0.3.0`; earlier results used `main` at `1f90646` and tag `lib-0.1.0`), plus a parameterisable instance generator and a benchmark set.
 
 The problem: `C` cranes on a rail can't pass each other and must keep `SafetyDistance` between neighbours. Each activity carries one load from its pickup to its dropoff position, on one crane, no earlier than its ready time and by its due date. Precedences say which activities must be finished before another may start: typically the loads that block a bay must be relocated first. A crane that is in the way is pushed aside. Minimise the makespan.
 
@@ -30,9 +30,9 @@ cmake --build build --config Release --parallel 8
 build\Release\crane_run.exe crane_scheduling_best4.dat 60 --threads 8 --seed 1 --out best4.plan
 ```
 
-`-DSOLVENTIA_GIT=<path or URL>` and `-DSOLVENTIA_TAG=<tag, branch or commit>` choose where the engine comes from (default: the GitHub repository at `main`, commit `1f90646`). Build Release: the engine is slow in Debug.
+`-DSOLVENTIA_GIT=<path or URL>` and `-DSOLVENTIA_TAG=<tag, branch or commit>` choose where the engine comes from (default: the GitHub repository at tag `lib-0.3.0`). Build Release: the engine is slow in Debug.
 
-The model needs `main` at `4386268` or later: a scan lambda of any size, up to 1 024 state parts, and `Int()`. No library tag has these yet; `lib-0.1.0` and `lib-0.2.0` still stop at 256 registers and 32 parts and no longer build this model. On `main` the strict, entry and follow decoders give the same plans as on `lib-0.1.0` (best4 seed 1: 5916.771, 5412.795 and 4660.988; dock_both_n50_c4_s1 and long_n100_c5_s1 with strict: 9532.0 and 7199.5), so the earlier results below still stand.
+The model needs `lib-0.3.0` or later: a scan lambda of any size, up to 1 024 state parts, and `Int()` (since `main` at `4386268`), and for the extended model's zones the memo of finding 6. `lib-0.1.0` and `lib-0.2.0` stop at 256 registers and 32 parts and no longer build this model. On `lib-0.3.0` the strict, entry and follow decoders give the same plans as on `lib-0.1.0` (best4 seed 1: 5916.771, 5412.795 and 4660.988; dock_both_n50_c4_s1 and long_n100_c5_s1 with strict: 9532.0 and 7199.5), so the earlier results below still stand.
 
 `crane_run <instance> <seconds> [--threads n] [--seed s] [--work units] [--decoder auto|strict|entry|follow|track] [--out plan.txt] [--slice s] [--stop-file f] [--pickup-share r]` prints the plan's check and a last line `RESULT <makespan> <feasible 0|1> <seconds>`. Exit code 0 means the plan passed the independent check, 2 means it failed, 1 means bad input. `--work` sets a fixed work budget per thread (Solventia's `Hints::work`). The run is then reproducible for a given seed and thread count, and independent of machine load; `<seconds>` becomes a cap. `--slice s` solves in slices of s seconds, each from the previous slice's plan, writes the plan after each, and stops early once the file `--stop-file` exists (for the [Demo UI](#demo-ui)). `--decoder` chooses the decoder's rule for a neighbour that is still moving ([The model](#the-model)). The default, `auto`, is `track` with every crane count. Every decoder works with 1 to 5 cranes. The plan file has one line per step:
 
@@ -127,7 +127,7 @@ It checks that no crane's moves overlap in time, and the ready times, predecesso
 
 ### Findings for Solventia development
 
-This repository is a production-model user of Solventia: it tests the engine on a real industrial problem. What the model ran into with `lib-0.1.0` and on `main`, and what `main` has changed since. Items 6–9 are open on `1f90646`:
+This repository is a production-model user of Solventia: it tests the engine on a real industrial problem. What the model ran into with `lib-0.1.0` and on `main`, and what has changed since. Items 8 and 9 are open in `lib-0.3.0`:
 
 1. **Resolved on `main` (`4386268`): the lambda tape of 256 registers was too small for this problem.**
    - **The limit was** `prototypes/engine/include/solventia/ops/core.hpp:125` in `lib-0.1.0` (and still in `lib-0.2.0`): `prototype: lambda too large for the tape`.
@@ -155,13 +155,15 @@ This repository is a production-model user of Solventia: it tests the engine on 
 5. **Smaller notes:**
    - Resolved on `main`: the error now names the operator, the registers needed and the limit; `Int()` is the constant 0, so `std::array<Int, C>` works (track uses it).
    - Still open: the scan's arity is fixed by the lambda's signature. A model with a runtime number of resources needs a template per count and a dispatch; a generic variadic lambda (`[](auto... a)`) works for this. Here that is 5 crane counts times 4 rules, 20 instantiations of the scan. The run-time spelling planned as T1 in Solventia's wave 10 note would remove it.
-6. **Open: the search doesn't start when a lambda reuses a value many times in a chain** (found with the extended model's zones, [The extended model](#the-extended-model)).
-   - **Where.** `prototypes/engine/include/solventia/msearch.hpp:228`, `Form::lambda`, called for every constraint from the plugin's constructor (`:1091`). It hashes a lambda by recursing into `a`, `b` and `e` with no memo, so it walks the lambda's DAG as a tree. `Form::exact` next to it already memoises the ir nodes, and the tape's `compile` (`ops/core.hpp:103`) compiles a shared node once.
-   - **What it costs.** A value that is used r times by the next value in a chain of depth d is walked r^d times. The extended model's first zone rule moved the start S forward in passes, each using the previous S about four times. On industrial_n30_c2_all_s1 with one zone and a budget of 10 moves, 0 passes took 0.2 s, 1 pass 3.5 s, and 2 passes didn't finish in 60 s. The closed-form rule now in the model reuses S only once per interval, and still takes 4 s with zones alone and 75 s with zones and tools; with push_loaded it doesn't finish in 90 s. The run is in the constructor, before the first move, and ignores the time limit.
-   - **With a memo** (a copy of the engine, with `lambda` keeping its hash per node, as `exact` does), every combination starts in 0.1–0.3 s and gives the same makespans where the original finishes (8343.024 and 8516.855). The extended model's results come from that copy.
-   - **The fix used:** in `struct Form`, make `lambda` a member with `std::map<const lam::Node*, std::uint64_t> lmemo;`, return the stored hash on a hit, and store it before returning. Nothing else changes: the hash of a node is still a function of the node alone.
-   - **To reproduce:** build this repository against `1f90646`, then run `build\Release\crane_run_ext.exe instances\industrial\industrial_n30_c2_all_s1.dat 30 --threads 1 --seed 1 --work 10`. It doesn't return; with the memo it prints `RESULT` in under a second.
-7. **The search with several threads depends on how the lambda is written,** not just on what it computes. The extended model with every option off computes exactly the base track rule, and with 1 thread it gives the same plans. With 2 threads it gives the same plans on best4, dock_both_n50_c4_s1 and long_n100_c5_s1, but not on uniform_n50_c3_s1 (3338.3 against 3370.8), on every repetition. So something in the threaded search reads the tape's shape (its length, or the order of its operations), not only its values.
+6. **Resolved in `lib-0.3.0` (CR1): the search didn't start when a lambda reuses a value many times in a chain** (found with the extended model's zones, [The extended model](#the-extended-model)).
+   - **Where it was.** `Form::lambda` (`msearch.hpp`), called for every constraint from the plugin's constructor, hashed a lambda by recursing into its operands with no memo, so it walked the lambda's DAG as a tree: a value used r times by the next one in a chain of depth d was walked r^d times. The run was before the first move and ignored the time limit.
+   - **What it cost.** On industrial_n30_c2_all_s1 (zones, tools and push_loaded) at 10 moves, the search never started on `1f90646` (no end in 90 s); zones alone took 4 s and zones with tools 75 s.
+   - **The fix:** a memo per node in `Form::lambda`, and in the two other walks of a lambda (`handles`, `classic`). On `lib-0.3.0` the same run prints `RESULT` in 0.3 s, and the extended model's results below come from the official build.
+7. **Resolved, in the model: the search with several threads told apart two sums that differ in the last bit.** The extended model with every option off computes the base track rule. With 1 thread it gave the same plans; with 2 threads, on uniform_n50_c3_s1, 3370.8 against 3338.3, on every repetition.
+   - **The cause** (diagnosed with Solventia's coordinator): the extended model stored the times of k's new breakpoints as S plus the offset along its path, S + (dead + service), while the base model sums from the pick, (S + dead) + service. In floating point these can differ in the last bit. That was enough for the two searches to part at some move, and with 2 threads it changed the final plan.
+   - **The fix:** the extended model now sums k's breakpoints as the base model does (`src/model_ext.cpp`, and `bench/decode_ext.py` to match). At 2 threads and 100 000 moves, both models give the same plans on best4, uniform_n50_c3_s1, dock_both_n50_c4_s1 and long_n100_c5_s1 (4595.1, 3338.3, 4496.0, 5117.5).
+   - **The alternative not taken:** a time unit in which the speed is a power of two would make every division by it exact. But the units are the instances', and the sums of times would still round.
+   - **For Solventia:** a model that computes the same values in a different order is a different model to the search. That is expected of floating point, but worth a sentence in the model-writing guide: models meant to be equal should be written with the same operations in the same order.
 8. **Configuration of a lambda goes through a global.** A scan lambda may capture nothing (a static_assert), so the extended model's options, which decide what the lambda traces, are in a global `Cfg` read during tracing. That is safe here because tracing happens once, before the search, but it rules out two models with different options in one process at the same time. And the number of state parts must be a compile-time constant (the template spelling), so the extended model carries parts for 8 zones and 4 tool types whether an instance has them or not.
 9. **A solve can't be stopped from outside, and its incumbent can't be read while it runs.** `Model::solve(limit, hints)` returns only at the limit or the work budget, and `SOLVENTIA_LOG=1` prints each improvement's value but not the plan. The demo UI ([ui/](ui/)) needs both: a Stop button that keeps the best plan, and the plan drawn while it improves. So the drivers solve in slices (`--slice s`), each warm-started from the previous slice's plan (`Hints::start`), and check a stop file between slices. The restarts lose the search's state: on uniform_n100_c3_s1, 20 s with 2 threads gave 6018.7 in one solve and 6045.8–6259.1 in slices of 2, 5 and 10 s (best4: 4575.3 every way; timed runs, one each). A stop token (`std::stop_token` in `Hints`) and an incumbent callback, or a polled `Solution` snapshot, would remove the slicing.
 
@@ -181,13 +183,13 @@ Then open http://localhost:8765. It needs Python 3.10 or later and the built `cr
 - **KPIs:** makespan, the gap to the instance's lower bound (the trivial bound where no better one is known, and labelled so), feasibility, time per crane by activity, loaded share of travel, slack, pushes, delay and the options' counts.
 - **Solve:** model (base or extended), seconds, threads, seed, decoder, a fixed work budget, and the pickup share of the service (0.5 by default: half at each end; 1: all at the pickup, as the stored results). Run starts the solver; the quality curve shows the best makespan over time, and the diagram switches to each new best plan. Stop ends the run at the end of the current slice and keeps the best plan.
 
-How runs work: the drivers solve in slices of 5 s (`--slice`), each started from the previous slice's plan, and write the plan after each; the server streams the engine's improvement log (`SOLVENTIA_LOG=1`) and each plan as server-sent events. The engine has no stop or incumbent callback ([finding 9](#findings-for-solventia-development)), so a stop takes effect at the slice's end, and a run with a work budget is one solve whose plan comes at the end. Extended-model instances with zones and push_loaded don't get past start-up on the pinned engine ([finding 6](#findings-for-solventia-development)): Stop kills them. To run them, start the server with a crane_run_ext built against a fixed engine: `python ui/server.py --exe-ext <path>`.
+How runs work: the drivers solve in slices of 5 s (`--slice`), each started from the previous slice's plan, and write the plan after each; the server streams the engine's improvement log (`SOLVENTIA_LOG=1`) and each plan as server-sent events. The engine has no stop or incumbent callback ([finding 9](#findings-for-solventia-development)), so a stop takes effect at the slice's end, and a run with a work budget is one solve whose plan comes at the end. `--exe` and `--exe-ext` choose other builds of the two drivers.
 
 ## The extended model
 
 `crane_run_ext` is a second model with six industrial options. The base model `crane_run` is unchanged and stays the simple one; the extended model is a separate file so the options don't complicate it. [docs/extended-model.md](docs/extended-model.md) is the specification: the options file, the plan format and the rules the checker applies.
 
-> **Zones need an engine fix.** On the pinned engine (`main` at `1f90646`), the search's start-up with blocked zones (option F) is slow: 1–4 s with zones alone, 75 s with zones and tools, and with zones and push_loaded (so every `all` instance) it doesn't finish ([finding 6](#findings-for-solventia-development)). Every other option runs on the pinned engine. The results below come from a copy of the engine with that fix (one memo in `msearch.hpp`); build against a fixed engine with `-DSOLVENTIA_GIT` / `-DSOLVENTIA_TAG`.
+> **Zones need `lib-0.3.0`.** On earlier engines the search's start-up with blocked zones (option F) is slow, and with zones and push_loaded (so every `all` instance) it doesn't finish ([finding 6](#findings-for-solventia-development)).
 
 ```powershell
 build\Release\crane_run_ext.exe instances\industrial\industrial_n30_c2_all_s1.dat 60 --threads 2 --seed 1 --out all.plan
@@ -207,7 +209,7 @@ python bench/check_ext.py instances/industrial/industrial_n30_c2_all_s1.dat inst
 | E `pauses` | per crane, a pause of a given duration at a given position, inside a time window | a pause is an item of the sequence, a step of its crane; it doesn't count towards the makespan |
 | F `zones` | a stretch (lo, hi) of the rail that no active crane may be in during [from, to) | a zone is an item too: its step pushes the cranes inside it out. Every move either leaves a zone before it is blocked or enters only after; the step starts at the earliest time at which all its moves do |
 
-With every option off, the extended model gives exactly the base model's plans (best4 and dock_both_n50_c4_s1 at 2 threads, uniform_n50_c3_s1 at 1 thread; see [finding 7](#findings-for-solventia-development) for 2 threads there).
+With every option off, the extended model gives exactly the base model's plans (best4, uniform_n50_c3_s1, dock_both_n50_c4_s1 and long_n100_c5_s1 at 2 threads and 100 000 moves; [finding 7](#findings-for-solventia-development) is why it sums times as the base model does).
 
 **Checks.**
 - **Independent check:** [bench/check_ext.py](bench/check_ext.py) checks a plan against the specification only, in continuous time; its 24 tests ([bench/test_check_ext.py](bench/test_check_ext.py)) include a negative case per rule.
@@ -216,33 +218,33 @@ With every option off, the extended model gives exactly the base model's plans (
 
 **The industrial family** ([instances/industrial/](instances/industrial/), from `[family.industrial]` in [generator/families.toml](generator/families.toml)): 42 instances, 30 activities with 2 cranes and 60 with 3, three seeds each, with one option group each (speed, pause, zone, toolcrane, toolstation, push) or all of them together. Each `.dat` is a plain instance whose due dates leave room for its options; the options are in the `.options.json` next to it.
 
-**Results** ([results/industrial/](results/industrial/), engine with the fix): 100 000 moves per thread, 2 threads, seed 1. All 42 plans are feasible, pass the independent check and replay exactly in Python. The cost of an option is the makespan against the same instance with `--options -`, same budget:
+**Results** ([results/industrial/](results/industrial/), `lib-0.3.0`): 100 000 moves per thread, 2 threads, seed 1. All 42 plans are feasible, pass the independent check and replay exactly in Python. The 30-activity rows are unchanged from the patched engine. The 60-activity rows changed with the fix of [finding 7](#findings-for-solventia-development): their reference runs with `--options -` (seeds 1 and 3) now give the base model's plans. The cost of an option is the makespan against the same instance with `--options -`, same budget:
 
 | Options | Instances | Cost: mean | Min | Max | Run time |
 |---|---|---|---|---|---|
 | speed (loaded 0.55–0.8 of empty) | n30 c2 | +25.9 % | +21.1 % | +30.1 % | 3.0 s |
-| | n60 c3 | +22.3 % | +16.0 % | +25.8 % | 11.1 s |
+| | n60 c3 | +24.0 % | +19.0 % | +27.2 % | 9.3 s |
 | pause (600 s per crane) | n30 c2 | +27.2 % | +24.9 % | +31.6 % | 1.9 s |
-| | n60 c3 | +16.6 % | +16.5 % | +16.9 % | 6.3 s |
+| | n60 c3 | +19.2 % | +17.4 % | +21.6 % | 6.0 s |
 | zone (2 zones) | n30 c2 | +2.5 % | −0.3 % | +6.6 % | 4.9 s |
-| | n60 c3 | +4.5 % | −0.3 % | +7.5 % | 16.8 s |
+| | n60 c3 | +4.8 % | +3.3 % | +6.4 % | 15.9 s |
 | toolcrane (2 types, per crane) | n30 c2 | +11.7 % | +9.4 % | +14.0 % | 5.4 s |
-| | n60 c3 | +7.0 % | +4.5 % | +10.3 % | 20.3 s |
+| | n60 c3 | +9.0 % | +8.2 % | +9.9 % | 19.9 s |
 | toolstation (2 types, 1 copy each) | n30 c2 | +21.4 % | +14.1 % | +25.2 % | 5.5 s |
-| | n60 c3 | +24.6 % | +16.0 % | +33.4 % | 20.5 s |
+| | n60 c3 | +24.2 % | +16.1 % | +28.9 % | 20.2 s |
 | push (allowed, at most 60 s) | n30 c2 | 0.0 % | 0.0 % | 0.0 % | 3.0 s |
-| | n60 c3 | −1.5 % | −3.5 % | −0.1 % | 10.8 s |
+| | n60 c3 | −2.0 % | −4.0 % | −0.1 % | 10.8 s |
 | all | n30 c2 | +81.0 % | +70.1 % | +90.8 % | 14.2 s |
-| | n60 c3 | +72.5 % | +65.5 % | +81.8 % | 44.0 s |
+| | n60 c3 | +75.0 % | +69.8 % | +85.1 % | 43.0 s |
 
 How to read it:
 - **Speeds and pauses cost most;** a pause takes a crane out for 600 s, and slower loaded moves lengthen every activity.
 - **Stations cost about twice what per-crane changes cost:** a change there is two stops, a return and a take, and the copy may be with the other crane. Put the stations of different types at one position to make a change one stop.
-- **Allowing loaded pushes gains little,** up to 3.5 % with 3 cranes. That agrees with CP-SAT on three proven 4-activity sub-instances, whose optima didn't change when the loaded leg was allowed any length (`bench/cpsat.py --excess -1`).
+- **Allowing loaded pushes gains little,** up to 4.0 % with 3 cranes. That agrees with CP-SAT on three proven 4-activity sub-instances, whose optima didn't change when the loaded leg was allowed any length (`bench/cpsat.py --excess -1`).
 - A negative cost of a zone (−0.3 %) is search noise: the two runs take different paths.
 
 **Limits of the extended model.**
-- **Zones need the engine fix** (above).
+- **Zones need `lib-0.3.0`** (above).
 - **A loaded crane is pushed only by waiting at its pickup,** never displaced along its leg (option A).
 - **A paused crane in a zone:** allowed by the specification, but the decoder doesn't use it.
 - **Sizes:** at most 5 cranes, 8 zones and 4 tool types, since the scan's state parts are fixed at compile time ([finding 8](#findings-for-solventia-development)).

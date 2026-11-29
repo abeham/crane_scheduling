@@ -319,8 +319,8 @@ tight count; pushes (count and time); ext only, one tile "3 changes · 2 pauses 
 | `work` | empty | optional fixed budget per thread (`--work`), for reproducible runs |
 
 - **Run:** POST `/api/run`. The fields lock and the state chip shows **starting** (the process is
-  up, no progress yet) with the elapsed time. This state matters: with zones on the pinned engine
-  the start-up can take long or never end (README finding 6); after 10 s a hint says "still
+  up, no progress yet) with the elapsed time. This state mattered: before lib-0.3.0, with zones
+  the start-up could take long or never end (README finding 6); after 10 s a hint says "still
   building the model".
 - **Stop:** POST `/api/stop`; the chip shows **stopping** until `status done`. It must work in
   start-up too (contract change 10) and never discards the best plan received.

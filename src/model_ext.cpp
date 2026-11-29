@@ -13,10 +13,9 @@
 // (a push out of range, a tool stop out of range, no tool copy), one cleared flag per zone and
 // one copy count per tool type (stations).
 //
-// With zones, the pinned engine (main at 1f90646) doesn't get past the start of the search: the
-// constraint form hash (msearch.hpp, Form::lambda) walks the lambda as a tree, without a memo,
-// and the zone rule reuses the start many times. See "Findings for Solventia development" in
-// the README; with a memo there the model starts in under a second.
+// Zones need lib-0.3.0: before it, the constraint form hash (msearch.hpp, Form::lambda) walked
+// the lambda as a tree, and the zone rule reuses the start many times, so the search didn't
+// start (finding 6 in the README).
 //
 // The options are known when the model is built, so the lambda is traced with only what they
 // need: with every option off the tape computes exactly what the base model's track rule does.
@@ -365,7 +364,18 @@ ops::LamState<kParts<C>> step(const std::array<Int, kParts<C> + 1>& x, const Cfg
 
     ops::LamState<kParts<C>> out;
     Int zend = S, span = x[P_SPAN<C>];
-    const Knots kp = kpath(false);
+    // k's path in absolute times, summed as src/model.cpp sums them: from the pick on, (pick + up)
+    // + hold + flow, not S plus the offset (dead + up + ...), which rounds otherwise. The search
+    // with several threads tells such last-bit differences apart (finding 7 in the README).
+    Knots kp;
+    for (const auto& [u, xx] : run) kp.push_back({S + u, xx});
+    {
+        Int t = pick + up;
+        kp.push_back({pick, P});
+        kp.push_back({t, P});
+        if (g.push) { t = t + hold; kp.push_back({t, P}); }
+        kp.push_back({t + flow, D});
+    }
     // k's path, appended to its knots: without its last knot, which is the end (the free time
     // stores it); with the split service its last knot is the arrival at D, before the end, so all
     const int Lk = static_cast<int>(kp.size()) + (g.split ? 1 : 0);
@@ -380,7 +390,7 @@ ops::LamState<kParts<C>> step(const std::array<Int, kParts<C> + 1>& x, const Cfg
             // k: the last K of [old knots 0..K-1, its path]; pushed: of [old knots, (st, p), (arr, q)]
             Int mt, mxk;
             if (j + Lk < K) { mt = kt(j + Lk); mxk = kx(j + Lk); }
-            else { mt = S + kp[static_cast<size_t>(j + Lk - K)].first; mxk = kp[static_cast<size_t>(j + Lk - K)].second; }
+            else { mt = kp[static_cast<size_t>(j + Lk - K)].first; mxk = kp[static_cast<size_t>(j + Lk - K)].second; }
             const Int pt = j + 2 < K ? kt(j + 2) : st, px = j + 2 < K ? kx(j + 2) : pc;
             out.part[P_KT(c, j)] = iif(mine[c], mt, iif(psh, pt, kt(j))).n;
             out.part[P_KX(c, j)] = iif(mine[c], mxk, iif(psh, px, kx(j))).n;

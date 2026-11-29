@@ -170,7 +170,7 @@ function renderInfo(r) {
   else s = `${r.state} ${el} s · ${imp} point${imp === 1 ? "" : "s"}${r.best !== null ? ` · best ${num(r.best)}` : ""}`;
   info.textContent = s;
   if (r.state === "starting" && (Date.now() - r.t0) / 1000 > 10) {
-    msg.textContent = "still building the model (zones with push_loaded can hang on the pinned engine: Stop kills it)";
+    msg.textContent = "still building the model (Stop kills it)";
     msg.classList.remove("err");
   } else if (r.state === "error") {
     msg.textContent = r.message; msg.classList.add("err");
